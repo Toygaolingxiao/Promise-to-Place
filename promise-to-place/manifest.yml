@@ -105,7 +105,7 @@ modules:
     - key: create-remediation-issue
       name: Create a remediation issue
       function: createRemediationIssue
-      actionVerb: POST
+      actionVerb: CREATE
       description: >
         Creates a Jira Task for an approved remediation. Only call this after
         the user has explicitly confirmed the exact project key, summary and
@@ -149,3 +149,4 @@ permissions:
     - read:confluence-content.all
     - read:jira-work
     - write:jira-work
+    - storage:app
