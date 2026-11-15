@@ -1,0 +1,21 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+build/
+
+# Environment and secrets — never commit credentials
+.env
+.env.*
+!.env.example
+
+# Forge / local tooling
+.forge/
+*.log
+logs/
+
+# OS and editor
+.DS_Store
+.idea/
+.vscode/
