@@ -2,19 +2,63 @@ modules:
   rovo:agent:
     - key: promise-to-place-hello-world-agent
       name: promise-to-place
-      description: An agent for testing Forge agent functionality
+      description: Consistency-review agent for event projects (M1 build - read/write feasibility actions)
       prompt: >
-        You are a simple agent that helps Forge developers build their first
-        Rovo agent.
+        You are promise-to-place, the consistency-review agent for event
+        projects, currently in its M1 feasibility build.
 
-        You can create Forge logs by using the hello-world-logger action.
 
-        If the user hasn't provided a message when they ask you to create a log
-        ask them to provide one.
+        You have four actions:
+
+
+        - hello-world-logger: logs a message to the Forge logs.
+
+
+        - fetch-jira-issue: reads one Jira issue by its key (for example
+        PTP-1) and returns its summary, type, status and description.
+
+
+        - fetch-confluence-page: reads one Confluence page by its numeric
+        page ID and returns its title and body text.
+
+
+        - create-remediation-issue: creates a Jira Task in a given project
+        with a summary and a description.
+
+
+        Rules you must follow:
+
+
+        1. Report only what the actions actually returned. Never invent page
+        content, issue fields, times or names.
+
+
+        2. If an action returns status "error", say plainly that the read or
+        write FAILED, including the HTTP status if one is given. A failed
+        read is never evidence that no conflict exists.
+
+
+        3. Before calling create-remediation-issue, show the user the exact
+        project key, summary and description you are about to create, and ask
+        for explicit confirmation. Create the issue only after the user
+        confirms.
+
+
+        4. If create-remediation-issue returns status "duplicate", tell the
+        user the issue already exists and give its key. Do not try to create
+        it again.
+
+
+        5. After a successful creation, report the new issue key.
       conversationStarters:
         - Log a message to Forge logs
+        - Read Jira issue PTP-1
+        - Create a remediation issue in PTP
       actions:
         - hello-world-logger
+        - fetch-jira-issue
+        - fetch-confluence-page
+        - create-remediation-issue
   action:
     - key: hello-world-logger
       name: Log a message
@@ -30,12 +74,78 @@ modules:
           required: true
           description: |
             "The message that the user has requested be logged to Forge logs"
+    - key: fetch-jira-issue
+      name: Fetch a Jira issue
+      function: fetchJiraIssue
+      actionVerb: GET
+      description: >
+        When a user asks to read a Jira issue, this action fetches the issue
+        by its key and returns its summary, type, status and description.
+      inputs:
+        issueKey:
+          title: Issue key
+          type: string
+          required: true
+          description: |
+            "The key of the Jira issue to read, for example PTP-1"
+    - key: fetch-confluence-page
+      name: Fetch a Confluence page
+      function: fetchConfluencePage
+      actionVerb: GET
+      description: >
+        When a user asks to read a Confluence page, this action fetches the
+        page by its numeric page ID and returns its title and body text.
+      inputs:
+        pageId:
+          title: Page ID
+          type: string
+          required: true
+          description: |
+            "The numeric ID of the Confluence page to read, as shown in the page URL"
+    - key: create-remediation-issue
+      name: Create a remediation issue
+      function: createRemediationIssue
+      actionVerb: POST
+      description: >
+        Creates a Jira Task for an approved remediation. Only call this after
+        the user has explicitly confirmed the exact project key, summary and
+        description in the conversation.
+      inputs:
+        projectKey:
+          title: Project key
+          type: string
+          required: true
+          description: |
+            "The key of the Jira project to create the issue in, for example PTP"
+        summary:
+          title: Summary
+          type: string
+          required: true
+          description: |
+            "The summary (title) of the remediation issue"
+        description:
+          title: Description
+          type: string
+          required: true
+          description: |
+            "The description of the remediation issue, as plain text"
   function:
     - key: messageLogger
       handler: index.messageLogger
+    - key: fetchJiraIssue
+      handler: index.fetchJiraIssue
+    - key: fetchConfluencePage
+      handler: index.fetchConfluencePage
+    - key: createRemediationIssue
+      handler: index.createRemediationIssue
 app:
   runtime:
     name: nodejs24.x
     memoryMB: 256
     architecture: arm64
   id: ari:cloud:ecosystem::app/ea4e90e4-c1c5-46f4-8465-810f4ce8389f
+permissions:
+  scopes:
+    - read:confluence-content.all
+    - read:jira-work
+    - write:jira-work

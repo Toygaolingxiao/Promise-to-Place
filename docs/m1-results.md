@@ -1,7 +1,14 @@
 # M1 Results — Platform Feasibility (Part 1: setup & smoke tests)
 
+*This report is trilingual: English first, then 中文， then 日本語. All three
+versions state the same facts.*
+
 Date: 2026-11-15 (JST). Recorded from live work on the author's personal accounts.
 Anything not listed as verified here is still unverified.
+
+---
+
+# English
 
 ## Environment established
 
@@ -21,6 +28,7 @@ Anything not listed as verified here is still unverified.
   Manifest verified to contain a `rovo:agent` module. Deployed version 2.0.0
   (development environment); installed into **both Jira and Confluence** on the site.
 - Local working copy: `C:\code\Promise-to-Place\promise-to-place` on the author's PC.
+  The app folder was committed to this repository on 2026-11-15 and verified present.
 - Costs so far: none. No payment method involved; Forge free allowance untouched
   at any measurable level.
 
@@ -67,12 +75,124 @@ Consequences:
 - The judge installation instructions must say explicitly: install into **both
   Jira and Confluence**, or the agent will appear broken on one side.
 
-## Still open in M1 (Part 2 — real read/write tests, not yet done)
+## Still open in M1 (Part 2 — real read/write tests, prepared, awaiting the run)
 
-- Add the minimum scopes and prove, through app code (not the UI): read the
-  Venue Notes page, read issue PTP-1 — recording the exact scopes actually required.
-- One **approved** controlled write through app code (create a remediation-style
-  issue), plus a duplicate-submit check.
-- Negative test: reading a page the app cannot access must surface as a failure,
-  not as "no conflict found".
+Code for Part 2 has been written and pushed to this repository
+(`promise-to-place/manifest.yml`, `promise-to-place/src/index.js`): three new
+actions (`fetch-jira-issue`, `fetch-confluence-page`, `create-remediation-issue`)
+and three scopes (`read:confluence-content.all`, `read:jira-work`,
+`write:jira-work`). Still to be done live:
+
+- Read the Venue Notes page and issue PTP-1 through app code, recording the exact
+  scopes actually required and the real payload shape Forge hands to action
+  functions (each function logs its full payload for this purpose).
+- One **approved** controlled write (create a remediation-style issue), plus a
+  duplicate-submit check (the function keeps an app-storage dedupe record and
+  must return the existing issue instead of creating a second one).
+- Negative test: reading a page that does not exist / cannot be accessed must
+  surface as a failure, not as "no conflict found".
 - Record Rovo behaviour/quotas and any costs observed while doing the above.
+
+---
+
+# 中文
+
+## 已建立的环境
+
+- 个人 Atlassian 账号（只用个人邮箱，未涉及任何公司账号）。
+- Forge CLI **15.1.0**。注意：CLI 15 要求 Node.js 版本 ^22.23.4 || ^24.22.1 || >=26.12.1——本机的 Node 24.20.0 被拒绝；在 24.x 线内升级（24.22.x，.msi 安装包）后解决。CLI 重装时因 npm 拦截了安装脚本，需要用 `npm install -g --allow-scripts=@forge/cli,cloudflared,keytar`。
+- Developer Space：**Toygaolingxiao**（在 `forge create` 过程中创建；Atlassian 开发者条款由作者本人接受）。
+- 开发站点（Codegeist 提供）：**one-atlas-hqon**，https://one-atlas-hqon.atlassian.net ——状态 active，**2027-02-13 到期**，覆盖评审期（评审期至 2027-02-04 10:00 JST 结束）。
+- 应用：`promise-to-place`，ID `ari:cloud:ecosystem::app/ea4e90e4-c1c5-46f4-8465-810f4ce8389f`，由 **Rovo → Rovo Agent and action → rovo-agent** 模板创建。已核对 manifest 中包含 `rovo:agent` 模块。已部署版本 2.0.0（development 环境）；已在该站点**同时装入 Jira 和 Confluence**。
+- 本地工作副本：作者电脑上的 `C:\code\Promise-to-Place\promise-to-place`。应用文件夹已于 2026-11-15 提交到本仓库并核实存在。
+- 迄今费用：无。未绑任何支付方式；Forge 免费额度在任何可测量的层面上都没有动。
+
+## 在站点上建好的测试素材
+
+- Jira 项目 **Promise to Place**（key **PTP**），团队管理型，看板模板。
+- Issue **PTP-1** —— “M1 read test — confirm the doors-open time”（Task，描述为 runbook 中的测试素材文本）。
+- Confluence 空间 **Promise to Place**，其中有页面 **“P2P M1 Test — Venue Notes”**（虚构的 Harbor Lights 素材：同一大厅 13:00 对公众开门 vs 12:30–13:30 仅工作人员的调音——一个故意设置的简单时间重叠，供读取测试用）。
+- 站点上有 Rovo（Jira 和 Confluence 里都能看到 Rovo Chat 入口）。
+
+### 值得记住的素材小坑
+
+- 这个模板下，Jira 的完整“创建”对话框会报错：*“Field 'reporter' cannot be set. It is not on the appropriate screen, or unknown.”* 报告人是必填字段，却不在该项目的创建界面上。实际用的绕法：看板快速创建（报告人会自动设为创建者）。应用本身以后通过 API 写数据，所以这个界面问题不影响产品。
+- “Confluence 只有 30 天试用期”虚惊一场：那是**模板的试用提示**，不是 Confluence 产品本身。Confluence 本身工作正常。
+
+## 冒烟测试 —— 模板自带 Agent 动作（`hello-world-logger`）
+
+通过对话开场白让模板 Agent 记录一句话；成败以函数自己的日志行是否出现在 `forge logs -e development` 中为准。
+
+| # | 上下文 | 应用装在 | 结果 | 证据 |
+|---|--------|----------|------|------|
+| 1 | Confluence 页面（Venue Notes） | 仅 Jira | **失败** ×3 —— Agent 回复 “I wasn't able to generate a response. Please try again.” | `forge logs` 完全为空：函数**从未被调用** |
+| 2 | Jira 看板（PTP） | 仅 Jira | **通过**，一次成功 | `INFO 2026-11-15T07:50:16.570Z … Logging message: M1 smoke test` |
+| 3 | Confluence 页面（Venue Notes） | Jira **和** Confluence | **通过**，一次成功 | `INFO 2026-11-15T07:53:07.488Z … Logging message: M1 smoke test Confluence` |
+
+### 发现（由上面三次运行证实）
+
+**Forge 的 Rovo Agent 的 action，只在应用已安装的产品里才能派发执行。** 应用只装了 Jira 时，从 Confluence 上下文调用同一个 action，会在派发环节静默失败——函数零调用、日志全空——看起来和代码坏了一模一样，实际是安装范围问题。由此得出：
+
+- 我们自己的测试必须从**两个产品**的上下文各测一遍。
+- 给评委的安装说明必须写明：**Jira 和 Confluence 都要装**，否则 Agent 在一侧会显得是坏的。
+
+## M1 未完部分（后半段 —— 真实读写实测，代码已备好，待实际运行）
+
+后半段代码已写好并推到本仓库（`promise-to-place/manifest.yml`、`promise-to-place/src/index.js`）：三个新 action（`fetch-jira-issue`、`fetch-confluence-page`、`create-remediation-issue`）和三个权限（`read:confluence-content.all`、`read:jira-work`、`write:jira-work`）。还待实际运行验证：
+
+- 通过应用代码读取 Venue Notes 页面和 PTP-1，记录实际需要的确切权限、以及 Forge 交给 action 函数的真实 payload 形状（为此每个函数都会把收到的 payload 完整打进日志）。
+- 一次**经确认的**受控写入（建一条整改类 issue），外加重复提交检查（函数在应用存储里留有去重记录，必须返回已有 issue 而不是再建一条）。
+- 负例测试：读取不存在 / 无权访问的页面，必须报为失败，不能报成“未发现冲突”。
+- 记录以上过程中观察到的 Rovo 行为/额度和任何费用。
+
+---
+
+# 日本語
+
+## 構築済みの環境
+
+- 個人用 Atlassian アカウント（個人メールのみ使用。会社アカウントは一切使っていない）。
+- Forge CLI **15.1.0**。注意：CLI 15 は Node.js ^22.23.4 || ^24.22.1 || >=26.12.1 を要求する——マシンの Node 24.20.0 は拒否された。24.x 系の中でアップグレード（24.22.x、.msi インストーラ）して解決。CLI の再インストール時は、npm がインストールスクリプトをブロックしたため `npm install -g --allow-scripts=@forge/cli,cloudflared,keytar` が必要だった。
+- Developer Space：**Toygaolingxiao**（`forge create` の過程で作成。Atlassian 開発者規約は作者本人が同意）。
+- 開発サイト（Codegeist 提供）：**one-atlas-hqon**、https://one-atlas-hqon.atlassian.net ——ステータス active、**有効期限 2027-02-13**。審査期間（2027-02-04 10:00 JST 終了）をカバーする。
+- アプリ：`promise-to-place`、ID `ari:cloud:ecosystem::app/ea4e90e4-c1c5-46f4-8465-810f4ce8389f`。**Rovo → Rovo Agent and action → rovo-agent** テンプレートから作成。manifest に `rovo:agent` モジュールが含まれることを確認済み。バージョン 2.0.0（development 環境）をデプロイ済み。サイトの **Jira と Confluence の両方**にインストール済み。
+- ローカル作業コピー：作者の PC 上の `C:\code\Promise-to-Place\promise-to-place`。アプリフォルダは 2026-11-15 に本リポジトリへコミットされ、存在を確認済み。
+- ここまでの費用：なし。支払い方法の登録なし。Forge の無料枠は測定可能なレベルでは一切使われていない。
+
+## サイト上に作成したテスト用フィクスチャ
+
+- Jira プロジェクト **Promise to Place**（キー **PTP**）、チーム管理型、カンバンテンプレート。
+- 課題 **PTP-1** —— “M1 read test — confirm the doors-open time”（タスク。説明文は runbook のフィクスチャ文）。
+- Confluence スペース **Promise to Place** と、その中のページ **“P2P M1 Test — Venue Notes”**（架空の Harbor Lights のフィクスチャ：同じホールで 13:00 一般開場 vs 12:30–13:30 スタッフのみのサウンドチェック——読み取りテスト用に意図的に置いた単純な時間重なり）。
+- サイト上に Rovo あり（Jira と Confluence の両方で Rovo Chat の入口が見える）。
+
+### 覚えておくべきフィクスチャの癖
+
+- このテンプレートでは、Jira の完全な「作成」ダイアログがエラーになる：*“Field 'reporter' cannot be set. It is not on the appropriate screen, or unknown.”* 報告者は必須項目なのに、このプロジェクトの作成画面に存在しない。実際に使った回避策：ボードのクイック作成（報告者は作成者に自動設定される）。アプリ自体は後で API 経由で書き込むため、この UI の癖は製品には影響しない。
+- 「Confluence は 30 日間だけ」という騒ぎは、Confluence 製品そのものではなく**テンプレートのトライアル表示**だった。Confluence 自体は正常に動作している。
+
+## スモークテスト —— テンプレート標準の Agent アクション（`hello-world-logger`）
+
+会話スターター経由でテンプレートの Agent にメッセージの記録を依頼し、関数自身のログ行が `forge logs -e development` に現れるかどうかで成否を判定した。
+
+| # | コンテキスト | アプリのインストール先 | 結果 | 証拠 |
+|---|--------------|------------------------|------|------|
+| 1 | Confluence ページ（Venue Notes） | Jira のみ | **失敗** ×3 —— Agent の返信は “I wasn't able to generate a response. Please try again.” | `forge logs` は完全な空：関数は**一度も呼ばれなかった** |
+| 2 | Jira ボード（PTP） | Jira のみ | **成功**、初回で通過 | `INFO 2026-11-15T07:50:16.570Z … Logging message: M1 smoke test` |
+| 3 | Confluence ページ（Venue Notes） | Jira **と** Confluence | **成功**、初回で通過 | `INFO 2026-11-15T07:53:07.488Z … Logging message: M1 smoke test Confluence` |
+
+### 発見事項（上記 3 回の実行で検証済み）
+
+**Forge の Rovo Agent のアクションは、アプリがインストールされている製品の中でしかディスパッチされない。** アプリが Jira にのみインストールされていたとき、Confluence のコンテキストから同じアクションを呼ぶと、ディスパッチ段階でサイレントに失敗した——関数呼び出しゼロ、ログは空——見た目はコードの不具合とまったく同じだが、実際はインストール範囲の問題である。帰結：
+
+- 自分たちのテストは、**両方の製品**のコンテキストから実施しなければならない。
+- 審査員向けのインストール手順には、**Jira と Confluence の両方にインストールすること**を明記しなければならない。さもないと、片側で Agent が壊れているように見える。
+
+## M1 の未完了分（後半 —— 実読み書きテスト。コードは準備済み、実行待ち）
+
+後半のコードは作成済みで本リポジトリにプッシュ済み（`promise-to-place/manifest.yml`、`promise-to-place/src/index.js`）：新しいアクション 3 つ（`fetch-jira-issue`、`fetch-confluence-page`、`create-remediation-issue`）とスコープ 3 つ（`read:confluence-content.all`、`read:jira-work`、`write:jira-work`）。実際に走らせて確認すべきこと：
+
+- アプリのコード経由で Venue Notes ページと PTP-1 を読み取り、実際に必要だったスコープの正確な記録と、Forge がアクション関数に渡す payload の実際の形を記録する（このため各関数は受け取った payload を丸ごとログに出力する）。
+- **承認済みの**管理された書き込みを 1 回（是正用の課題を作成）、加えて重複送信のチェック（関数はアプリストレージに重複防止レコードを持ち、2 件目を作らず既存の課題を返さなければならない）。
+- ネガティブテスト：存在しない／アクセスできないページの読み取りは、「競合なし」ではなく失敗として表面化しなければならない。
+- 上記の過程で観測された Rovo の挙動／クォータと、発生した費用があれば記録する。
