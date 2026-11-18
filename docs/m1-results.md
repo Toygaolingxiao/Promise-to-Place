@@ -196,3 +196,36 @@ and three scopes (`read:confluence-content.all`, `read:jira-work`,
 - **承認済みの**管理された書き込みを 1 回（是正用の課題を作成）、加えて重複送信のチェック（関数はアプリストレージに重複防止レコードを持ち、2 件目を作らず既存の課題を返さなければならない）。
 - ネガティブテスト：存在しない／アクセスできないページの読み取りは、「競合なし」ではなく失敗として表面化しなければならない。
 - 上記の過程で観測された Rovo の挙動／クォータと、発生した費用があれば記録する。
+
+
+---
+
+## Addendum (2026-11-18): Part 2 interim record — log audit
+
+On 2026-11-18 the app logs were pulled over SSH (`forge logs -e development --since 2026-11-15`, grouped by invocation) to establish what the part 2 live tests actually did. The retained log contains exactly three invocations:
+
+1. 2026-11-15T07:50:16.570Z — invocation `d2d0818a` — template logger, "M1 smoke test" (Jira context).
+2. 2026-11-15T07:53:07.488Z — invocation `2a3a616f` — template logger, "M1 smoke test Confluence" (Confluence context).
+3. 2026-11-15T08:24:37.618Z — invocation `971715f4` — `fetchJiraIssue` invoked with payload `{"issueKey":"PTP-1","context":{…}}`, app version 3.0.0. This confirms the action payload shape: action inputs arrive as top-level fields next to a context object.
+
+There is no invocation of `fetchConfluencePage` or `createRemediationIssue` in the log. Conclusion, stated plainly: of the five part 2 live tests, only test 1's function call is evidenced, and even its returned content was not recorded (the success path logs only the received payload). Tests 2–5 — Confluence page fetch, controlled write, duplicate guard, negative case — have not been run. They remain open and need a live Rovo chat session by the project owner. This addendum is the evidence base for §2 of the data-layer design v0.2.
+
+## 补记（2026-11-18）：后半段中间记录——日志核查
+
+2026-11-18 通过 SSH 拉取了应用日志（`forge logs -e development --since 2026-11-15`，按调用分组），核查后半段实测到底跑了什么。留存日志中只有三次调用：
+
+1. 2026-11-15T07:50:16.570Z——调用 `d2d0818a`——模板记录器「M1 smoke test」（Jira 上下文）。
+2. 2026-11-15T07:53:07.488Z——调用 `2a3a616f`——模板记录器「M1 smoke test Confluence」（Confluence 上下文）。
+3. 2026-11-15T08:24:37.618Z——调用 `971715f4`——`fetchJiraIssue` 被调用，payload 为 `{"issueKey":"PTP-1","context":{…}}`，应用版本 3.0.0。由此确认 action 的 payload 形状：输入是顶层字段，旁边带一个 context 对象。
+
+日志中没有 `fetchConfluencePage` 和 `createRemediationIssue` 的任何调用。结论直说：后半段五项实测里，只有第 1 项的函数调用有据可查，且其返回内容未被记录（成功路径只记录收到的 payload）。第 2–5 项——读 Confluence 页面、受控写、重复去重、负例——均未运行，仍未完成，需要项目所有人开一次 Rovo 对话实测。本补记是数据层设计 v0.2 第 2 节的证据基础。
+
+## 追記（2026-11-18）：後半中間記録——ログ監査
+
+2026-11-18、SSH 経由でアプリログを取得し（`forge logs -e development --since 2026-11-15`、呼び出し単位でグループ化）、後半実測の実態を確認した。保持されているログの呼び出しは 3 件のみ：
+
+1. 2026-11-15T07:50:16.570Z — 呼び出し `d2d0818a` — テンプレートロガー「M1 smoke test」（Jira コンテキスト）。
+2. 2026-11-15T07:53:07.488Z — 呼び出し `2a3a616f` — テンプレートロガー「M1 smoke test Confluence」（Confluence コンテキスト）。
+3. 2026-11-15T08:24:37.618Z — 呼び出し `971715f4` — `fetchJiraIssue` が payload `{"issueKey":"PTP-1","context":{…}}` で呼び出され、アプリバージョンは 3.0.0。アクションの payload 形状が確認できた：入力はトップレベルのフィールドとして渡り、横に context オブジェクトが付く。
+
+ログに `fetchConfluencePage` と `createRemediationIssue` の呼び出しは存在しない。結論を率直に述べる：後半 5 項目のうち証跡があるのは 1 項目めの関数呼び出しのみで、その戻り内容も記録されていない（成功パスは受信 payload しかログに残さない）。2〜5 項目め——Confluence ページ取得、管理された書き込み、重複防止、ネガティブケース——は未実施であり、プロジェクト所有者による Rovo チャットでの実測が引き続き必要である。本追記がデータ層設計 v0.2 第 2 節の証拠基盤である。
