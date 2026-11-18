@@ -1,6 +1,6 @@
 # POC results — data-layer design v0.2 §10 (first round, 2026-11-18)
 
-Status: POC (a) and (b) measured; POC (c) partially measured (function-side throughput only; live Jira/Confluence fetch rates still open). Harness: temporary `pocHarness` webtrigger + `pocTick` scheduled trigger added to the app (development environment, app version 4.1.0), to be removed after the POC concludes. Platform facts from Atlassian's docs: the module is `scheduledTrigger` (intervals fiveMinute/hour/day/week, first fire about 5 minutes after deployment); scheduled-trigger functions can run up to 900 s when `timeoutSeconds` is set, vs the 25 s default cap for ordinary invocations.
+Status: POC (a) and (b) measured; POC (c) measured on both halves (function-side throughput and live fetch rates). Still open: the asUser/asApp comparison, due with the remaining POC work by 2026-11-22. Harness: temporary `pocHarness` webtrigger + `pocTick` scheduled trigger added to the app (development environment, app version 4.1.0), to be removed after the POC concludes. Platform facts from Atlassian's docs: the module is `scheduledTrigger` (intervals fiveMinute/hour/day/week, first fire about 5 minutes after deployment); scheduled-trigger functions can run up to 900 s when `timeoutSeconds` is set, vs the 25 s default cap for ordinary invocations.
 
 ## (a) Run resumption — engine exists
 
@@ -20,7 +20,9 @@ Measured 2026-11-18 (single run, development environment):
 ## (c) Capacity — function-side numbers only, so far
 
 - Burst test: one invocation processed 50 fixture pages (1,200-char body + one KVS write each) in 1,601 ms ≈ 32 ms per page — far inside even the 25 s default invocation cap.
-- Still open: live fetch rates against the real Confluence/Jira APIs (pagination, 429 behaviour) with 50-page / 200-issue fixtures, and any cost metering. Due with the remaining POC work by 2026-11-22.
+- Live Confluence fetch (2026-11-18, later the same night): the site's 6 real pages fetched 3 times each via the v2 endpoint — 18/18 HTTP 200, no errors, average 183–191 ms per fetch across two runs. A 50-page scope is therefore roughly 10 s of fetch time at sequential pace, before chunking and extraction.
+- Live Jira fetch: the new `/rest/api/3/search/jql` endpoint rejects unbounded JQL with HTTP 400 ("Unbounded JQL queries are not allowed here") — the engine must always scope its queries, which matches the user-selected-scope design. With a bounded JQL (`created >= '2020-01-01'`), cursor pagination (`nextPageToken`) returned 4 pages × 50 = 200 issues, all HTTP 200, average 299 ms per page. No 429s were observed from the product APIs at this pace; the only 429s seen all night were at the webtrigger edge under bursty test calls.
+- Still open: cost metering (Forge usage in development is not billed per call; nothing to measure yet) and the asUser/asApp comparison, due 2026-11-22.
 
 ## Side fix landed during the POC
 
@@ -30,7 +32,7 @@ Measured 2026-11-18 (single run, development environment):
 
 # POC 结果——数据层设计 v0.2 §10（第一轮，2026-11-18）
 
-状态：(a)(b) 已测；(c) 只测了函数侧吞吐，真实 Jira/Confluence 抓取速率未测。手段：给应用临时加了 `pocHarness` webtrigger 与 `pocTick` 定时触发器（development 环境，应用版本 4.1.0），POC 结束后拆除。平台事实（Atlassian 官方文档）：模块名是 `scheduledTrigger`，间隔 fiveMinute/hour/day/week，部署后约 5 分钟首次触发；定时触发的函数在设置 `timeoutSeconds` 后最长可跑 900 秒，普通调用默认上限 25 秒。
+状态：(a)(b) 已测；(c) 两半都已测（函数侧吞吐 + 真实抓取速率）。未完：asUser/asApp 对比，随 POC 剩余工作在 2026-11-22 前完成。手段：给应用临时加了 `pocHarness` webtrigger 与 `pocTick` 定时触发器（development 环境，应用版本 4.1.0），POC 结束后拆除。平台事实（Atlassian 官方文档）：模块名是 `scheduledTrigger`，间隔 fiveMinute/hour/day/week，部署后约 5 分钟首次触发；定时触发的函数在设置 `timeoutSeconds` 后最长可跑 900 秒，普通调用默认上限 25 秒。
 
 ## (a) 续跑——发动机存在
 
@@ -50,7 +52,9 @@ Measured 2026-11-18 (single run, development environment):
 ## (c) 容量——目前只有函数侧数字
 
 - Burst 测试：一次调用处理 50 个夹具页（1,200 字正文 + 每页一次 KVS 写）共 1,601 ms，约 32 ms/页，远在 25 秒默认上限内。
-- 未测：对真实 Confluence/Jira API 的抓取速率（分页、429 行为）与费用计量，随 POC 剩余工作在 2026-11-22 前补。
+- 真实 Confluence 抓取（2026-11-18 当晚稍后）：本站 6 个真实页面经 v2 接口各抓 3 次——18/18 全部 HTTP 200、无错误，两轮平均每页 183–191 ms。按此推算，50 页范围顺序抓取约 10 秒（分块、抽取之前）。
+- 真实 Jira 抓取：新接口 `/rest/api/3/search/jql` 对无界 JQL 直接返回 HTTP 400（"Unbounded JQL queries are not allowed here"）——引擎必须永远带范围查询，这与「用户选定范围」的设计正好一致。带界 JQL（`created >= '2020-01-01'`）用游标分页（`nextPageToken`）取回 4 页 × 50 = 200 个 issue，全部 HTTP 200，平均 299 ms/页。这个节奏下产品 API 侧没有出现 429；当晚出现的 429 全部在 webtrigger 边缘、由密集测试调用引起。
+- 未测：费用计量（development 环境下 Forge 调用不按次计费，暂无可测之物）与 asUser/asApp 对比，2026-11-22 前完成。
 
 ## POC 过程中顺带落地的修复
 
@@ -60,7 +64,7 @@ Measured 2026-11-18 (single run, development environment):
 
 # POC 結果——データ層設計 v0.2 §10（第 1 ラウンド、2026-11-18）
 
-状態：(a)(b) は測定済み。(c) は関数側スループットのみで、実際の Jira/Confluence 取得レートは未測定。手段：アプリに一時的な `pocHarness` webtrigger と `pocTick` スケジュールトリガーを追加（development 環境、アプリバージョン 4.1.0）。POC 終了後に撤去する。プラットフォーム事実（Atlassian 公式ドキュメント）：モジュール名は `scheduledTrigger`、間隔は fiveMinute/hour/day/week、デプロイ後約 5 分で初回発火。スケジュールトリガーの関数は `timeoutSeconds` 設定時最大 900 秒、通常呼び出しの既定上限は 25 秒。
+状態：(a)(b) は測定済み。(c) は両半分とも測定済み（関数側スループット＋実取得レート）。未完：asUser/asApp 比較。POC 残作業として 2026-11-22 までに実施。手段：アプリに一時的な `pocHarness` webtrigger と `pocTick` スケジュールトリガーを追加（development 環境、アプリバージョン 4.1.0）。POC 終了後に撤去する。プラットフォーム事実（Atlassian 公式ドキュメント）：モジュール名は `scheduledTrigger`、間隔は fiveMinute/hour/day/week、デプロイ後約 5 分で初回発火。スケジュールトリガーの関数は `timeoutSeconds` 設定時最大 900 秒、通常呼び出しの既定上限は 25 秒。
 
 ## (a) 継続実行——エンジンは存在する
 
@@ -80,7 +84,9 @@ Measured 2026-11-18 (single run, development environment):
 ## (c) 容量——現時点では関数側の数値のみ
 
 - Burst テスト：1 回の呼び出しでフィクスチャ 50 ページ（1,200 字本文＋ページごとに KVS 書き込み 1 回）を 1,601 ms、約 32 ms/ページ。25 秒の既定上限に十分収まる。
-- 未測定：実際の Confluence/Jira API に対する取得レート（ページング、429 の挙動）と費用。POC 残作業として 2026-11-22 までに実施。
+- 実際の Confluence 取得（2026-11-18 同日夜）：このサイトの実ページ 6 件を v2 エンドポイントで各 3 回取得——18/18 すべて HTTP 200、エラーなし、2 ラウンド平均で 1 件あたり 183–191 ms。50 ページ範囲なら逐次取得で約 10 秒（チャンク化／抽出の前）。
+- 実際の Jira 取得：新しい `/rest/api/3/search/jql` エンドポイントは無制限 JQL を HTTP 400 で拒否する（"Unbounded JQL queries are not allowed here"）——エンジンは常に対象範囲を指定しなければならず、「ユーザーが範囲を選ぶ」設計と一致する。範囲付き JQL（`created >= '2020-01-01'`）ではカーソルページング（`nextPageToken`）で 4 ページ × 50 件 = 200 件の課題を取得、すべて HTTP 200、平均 299 ms/ページ。このペースでは製品 API 側の 429 は観測されなかった。当夜の 429 はすべて、テスト呼び出しの集中による webtrigger エッジ側のものだった。
+- 未測定：費用計測（development 環境では Forge の呼び出しは従量課金されず、現時点では測る対象がない）と asUser/asApp 比較。2026-11-22 までに実施。
 
 ## POC 中に判明し、その場で直した問題
 
