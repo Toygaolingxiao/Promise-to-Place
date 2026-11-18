@@ -273,3 +273,38 @@ Results:
 5. **ネガティブケース**——ページ id 999999999 は v2 エンドポイント経由で `status: "error"`、HTTP 404 を返した。関数は失敗を表面化させ、「競合なし」とは決して報告しない。
 
 **プラットフォーム上の発見（本質的なもの）。** `fetchConfluencePage` の初版は Confluence REST v1 エンドポイント（`/wiki/rest/api/content/{id}`）と古典スコープ `read:confluence-content.all` を使っていた。このサイトでは、この種の呼び出しは——どのページでも、どのスペースでも——すべて HTTP 401、本文 `{"code":401,"message":"Unauthorized; scope does not match"}` を返した。一方で CQL 検索（スコープ `search:confluence`）と Jira 呼び出しはすべて正常だった。修正：Confluence REST v2 エンドポイント（`/wiki/api/v2/pages/{id}?body-format=storage`）へ切り替え、粒度スコープ `read:page:confluence` を追加した（両スコープとも manifest に追加済み。アプリバージョン 5 としてデプロイし、両インストールを更新済み）。データ層設計への帰結：ページ読み取りは v2＋粒度スコープを使う。v2 は space key ではなく `spaceId` を返すため、claim スキーマの出典参照は v2 の形に合わせる必要がある。
+
+---
+
+## Addendum 3 (2026-11-18, night): Part 2 conversation layer — live Rovo session, all four checks passed
+
+The remaining conversation-layer checks were run the same night (23:42–23:48 JST) in a live Rovo chat session in the owner's browser, with the owner's explicit authorization for Muse to operate it. The agent was invoked from the Jira context. Note: the agent picker lists two same-named entries — promise-to-place (Confluence) and promise-to-place (Jira), one per product installation, consistent with the part 1 finding that actions dispatch only in installed products.
+
+1. **Read PTP-1 in chat** — the agent returned key, summary, type, status and description exactly as in the fixture.
+2. **Read Venue Notes (id 3801089) in chat** — the agent returned the title and the full body text, including both fixture sentences (doors open 13:00; staff-only sound check 12:30–13:30).
+3. **Create flow** — the agent first restated the project key, summary and description and asked "Shall I proceed with creating this issue?", and only acted after an explicit "confirm". Rovo then showed its own native action-review card ("Please review" → "Confirm selected") before executing — so a create passes two confirmation gates: the agent's prompt-level restatement and the platform's review card. Final reply, verbatim: "The issue already exists. The existing issue key is PTP-2." No new issue was created.
+4. **Negative case in chat** — for page id 999999999 the agent replied, verbatim: "The read FAILED with HTTP status 404." It did not claim "no conflict" and did not invent content.
+
+**M1 part 2 is now closed at both layers.** Function layer: addendum 2. Conversation layer: this addendum. What remains from the review's closing criteria is POC (c)'s live-fetch half and the asUser/asApp comparison, due 2026-11-22.
+
+## 补记三（2026-11-18 夜）：后半段对话层——Rovo 实测，四项全过
+
+剩余的对话层检查于当晚（23:42–23:48 JST）在所有人的浏览器里跑完，所有人明确授权 Muse 操作。agent 从 Jira 上下文唤起。附带一提：agent 选择器里有两个同名条目——promise-to-place (Confluence) 与 promise-to-place (Jira)，每个产品安装各一个，与前半段「动作只在已安装产品里派发」的发现一致。
+
+1. **对话里读 PTP-1**——agent 返回的 key、标题、类型、状态、描述与夹具完全一致。
+2. **对话里读 Venue Notes（id 3801089）**——agent 返回标题与正文全文，含夹具两句（13:00 开门；12:30–13:30 员工专属彩排）。
+3. **建单流程**——agent 先复述了项目 key、标题、描述，并问「Shall I proceed with creating this issue?」，在得到明确「confirm」之后才动手。随后 Rovo 又弹出了平台自带的操作审核卡（「Please review」→「Confirm selected」）才真正执行——也就是说一次建单要过两道确认门：agent 提示词层的复述确认，加上平台的审核卡。最终回复原文：「The issue already exists. The existing issue key is PTP-2.」没有新建 issue。
+4. **对话里负例**——页面 id 999999999，agent 回复原文：「The read FAILED with HTTP status 404.」没有声称「无冲突」，没有编造内容。
+
+**M1 后半段至此两层全部关闭。** 函数层见补记二，对话层见本补记。评审关闭标准里还剩 POC (c) 的真实抓取一半与 asUser/asApp 对比，2026-11-22 前完成。
+
+## 追記三（2026-11-18 夜）：後半・会話レイヤー——Rovo 実測、4 項目すべて合格
+
+残っていた会話レイヤーの確認は同日夜（23:42–23:48 JST）、所有者のブラウザでの Rovo チャット実測で完了した。操作は所有者の明示的な許可のもとで Muse が行った。エージェントは Jira コンテキストから起動した。なお、エージェント選択画面には同名の項目が 2 つ——promise-to-place (Confluence) と promise-to-place (Jira)——あり、製品インストールごとに 1 つという前半の発見と一致する。
+
+1. **チャットで PTP-1 を読む**——キー、サマリー、タイプ、ステータス、説明がフィクスチャと完全に一致。
+2. **チャットで Venue Notes（id 3801089）を読む**——タイトルと本文全文を返し、フィクスチャの 2 文（13:00 開場、12:30–13:30 スタッフ専用サウンドチェック）を含む。
+3. **作成フロー**——エージェントはまずプロジェクトキー、サマリー、説明を復唱し「Shall I proceed with creating this issue?」と尋ね、明示的な「confirm」の後にのみ実行した。さらに Rovo 標準のアクション確認カード（「Please review」→「Confirm selected」）を経て実行された。つまり作成は 2 つの確認ゲートを通る：エージェントのプロンプトレベルの復唱確認と、プラットフォームの確認カードである。最終返信は原文のまま：「The issue already exists. The existing issue key is PTP-2.」新規課題は作成されなかった。
+4. **チャットでのネガティブケース**——ページ id 999999999 に対し、エージェントの返信は原文のまま：「The read FAILED with HTTP status 404.」「競合なし」とは主張せず、内容の捏造もなかった。
+
+**M1 後半はこれで両レイヤーとも完了。** 関数レイヤーは追記二、会話レイヤーは本追記。レビューの完了条件で残るのは POC (c) の実取得の残り半分と asUser/asApp 比較で、2026-11-22 までに実施する。
