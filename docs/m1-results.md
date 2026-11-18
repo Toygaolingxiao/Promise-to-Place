@@ -229,3 +229,47 @@ There is no invocation of `fetchConfluencePage` or `createRemediationIssue` in t
 3. 2026-11-15T08:24:37.618Z — 呼び出し `971715f4` — `fetchJiraIssue` が payload `{"issueKey":"PTP-1","context":{…}}` で呼び出され、アプリバージョンは 3.0.0。アクションの payload 形状が確認できた：入力はトップレベルのフィールドとして渡り、横に context オブジェクトが付く。
 
 ログに `fetchConfluencePage` と `createRemediationIssue` の呼び出しは存在しない。結論を率直に述べる：後半 5 項目のうち証跡があるのは 1 項目めの関数呼び出しのみで、その戻り内容も記録されていない（成功パスは受信 payload しかログに残さない）。2〜5 項目め——Confluence ページ取得、管理された書き込み、重複防止、ネガティブケース——は未実施であり、プロジェクト所有者による Rovo チャットでの実測が引き続き必要である。本追記がデータ層設計 v0.2 第 2 節の証拠基盤である。
+
+---
+
+## Addendum 2 (2026-11-18, evening): Part 2 function layer — run and completed by Muse
+
+The five part 2 tests were run at the function layer by Muse, through a temporary webtrigger harness that dispatches to the same action functions the Rovo agent calls (`fetchJiraIssue`, `fetchConfluencePage`, `createRemediationIssue`, all `asApp()`), so the code path, scopes and returns are the ones the agent would get. What this does not cover is the conversation layer — whether the agent restates and waits for confirmation, and reports failures honestly in chat. That still needs the owner's live Rovo session (planned by 2026-11-20).
+
+Results:
+
+1. **Fetch Jira issue (PTP-1)** — `status: "ok"`; summary, type (Task) and description returned exactly as in the fixture.
+2. **Fetch Confluence page (Venue Notes, id 3801089)** — passed, but only after a real fix (see the finding below). Returned title `P2P M1 Test — Venue Notes`, version 4, and body text containing both fixture sentences (doors open 13:00; staff-only sound check 12:30–13:30).
+3. **Controlled write** — created **PTP-2** (issue id 66401), summary `M1 write test - confirm doors-open time with venue`. One earlier attempt never reached the function: the webtrigger edge returned an HTTP 429 rate-limit page after a burst of test calls. It is recorded here rather than silently dropped; the rerun succeeded.
+4. **Duplicate guard** — the identical create call returned `status: "duplicate"`, key `PTP-2`, and created nothing. The guard now runs on `@forge/kvs` (migrated during the POC round; see docs/poc-results.md).
+5. **Negative case** — page id 999999999 returned `status: "error"` with HTTP 404 via the v2 endpoint. The function surfaces failure; it never reports "no conflict".
+
+**Platform finding (the substantive one).** The first version of `fetchConfluencePage` used the Confluence REST v1 endpoint (`/wiki/rest/api/content/{id}`) with the classic scope `read:confluence-content.all`. On this site every such call — any page, any space — returned HTTP 401 with body `{"code":401,"message":"Unauthorized; scope does not match"}`, while CQL search (scope `search:confluence`) and all Jira calls worked. The fix: read pages through the Confluence REST v2 endpoint (`/wiki/api/v2/pages/{id}?body-format=storage`) with the granular scope `read:page:confluence` (both scopes added to the manifest; deployed as app version 5, both installations upgraded). Consequence for the data-layer design: page reads use v2 + granular scopes; v2 returns `spaceId`, not a space key, so the claim schema's source reference must carry the v2 shape.
+
+## 补记二（2026-11-18 晚）：后半段函数层——由 Muse 跑完
+
+后半段五项实测已由 Muse 在函数层跑完：通过一个临时 webtrigger 入口，直接调用 Rovo agent 调用的同一批 action 函数（`fetchJiraIssue`、`fetchConfluencePage`、`createRemediationIssue`，均为 `asApp()`），代码路径、权限与返回值与 agent 实际拿到的完全一致。本记录不覆盖对话层——agent 在对话里是否先复述等确认、失败时是否如实报告——仍需所有人在 2026-11-20 前开一次 Rovo 对话实测。
+
+结果：
+
+1. **读 Jira issue（PTP-1）**——`status: "ok"`，标题、类型（Task）、描述与夹具一字不差。
+2. **读 Confluence 页面（Venue Notes，id 3801089）**——通过，但经过一次真实修复（见下方发现）。返回标题 `P2P M1 Test — Venue Notes`、版本 4，正文含夹具两句（13:00 开门；12:30–13:30 员工专属彩排）。
+3. **受控写**——建出 **PTP-2**（issue id 66401），标题 `M1 write test - confirm doors-open time with venue`。此前有一次尝试没到函数层：连续测试调用后 webtrigger 边缘返回了 429 限流页面。此事如实记在此处，不悄悄抹掉；重跑成功。
+4. **重复去重**——完全相同的建单调用返回 `status: "duplicate"`、key `PTP-2`，没有新建。去重现运行于 `@forge/kvs`（POC 轮次中迁移，见 docs/poc-results.md）。
+5. **负例**——页面 id 999999999 经 v2 接口返回 `status: "error"`、HTTP 404。函数如实暴露失败，从不报「无冲突」。
+
+**平台发现（有分量的一条）。** `fetchConfluencePage` 第一版用 Confluence REST v1 接口（`/wiki/rest/api/content/{id}`）加经典权限 `read:confluence-content.all`。在此站点上，这类调用——任何页面、任何空间——全部返回 HTTP 401，正文 `{"code":401,"message":"Unauthorized; scope does not match"}`；而 CQL 搜索（权限 `search:confluence`）与全部 Jira 调用正常。修复：改走 Confluence REST v2 接口（`/wiki/api/v2/pages/{id}?body-format=storage`）并加细粒度权限 `read:page:confluence`（两个权限都已写入 manifest；部署为应用版本 5，两个安装均已升级）。对数据层设计的后果：页面读取用 v2 + 细粒度权限；v2 返回的是 `spaceId` 而非 space key，claim 模式的来源引用须按 v2 形状设计。
+
+## 追記二（2026-11-18 夜）：後半・関数レイヤー——Muse が実施し完了
+
+後半 5 項目は Muse が関数レイヤーで実施した。一時的な webtrigger 入口から、Rovo エージェントが呼ぶのと同じアクション関数（`fetchJiraIssue`、`fetchConfluencePage`、`createRemediationIssue`、いずれも `asApp()`）を直接呼ぶ方式で、コードパス・スコープ・戻り値はエージェントが実際に得るものと同一である。本記録は会話レイヤー——エージェントがチャットで復唱して確認を待つか、失敗を正直に報告するか——をカバーしない。そちらは所有者による Rovo チャット実測が引き続き必要（2026-11-20 までに実施予定）。
+
+結果：
+
+1. **Jira 課題の取得（PTP-1）**——`status: "ok"`。サマリー、タイプ（Task）、説明がフィクスチャと完全に一致。
+2. **Confluence ページ取得（Venue Notes、id 3801089）**——合格。ただし実際の修正を経たうえでの合格（下記の発見を参照）。タイトル `P2P M1 Test — Venue Notes`、バージョン 4、本文にフィクスチャの 2 文（13:00 開場、12:30–13:30 スタッフ専用サウンドチェック）を含む。
+3. **管理された書き込み**——**PTP-2**（課題 id 66401）を作成。サマリーは `M1 write test - confirm doors-open time with venue`。これに先立つ 1 回の試行は関数に到達しなかった：テスト呼び出しの集中後、webtrigger のエッジが 429 レート制限ページを返した。この件は消さずにここへ記録する。再実行は成功した。
+4. **重複防止**——完全に同一の作成呼び出しは `status: "duplicate"`、キー `PTP-2` を返し、新規作成はなかった。重複防止は現在 `@forge/kvs` 上で動作する（POC ラウンドで移行。docs/poc-results.md 参照）。
+5. **ネガティブケース**——ページ id 999999999 は v2 エンドポイント経由で `status: "error"`、HTTP 404 を返した。関数は失敗を表面化させ、「競合なし」とは決して報告しない。
+
+**プラットフォーム上の発見（本質的なもの）。** `fetchConfluencePage` の初版は Confluence REST v1 エンドポイント（`/wiki/rest/api/content/{id}`）と古典スコープ `read:confluence-content.all` を使っていた。このサイトでは、この種の呼び出しは——どのページでも、どのスペースでも——すべて HTTP 401、本文 `{"code":401,"message":"Unauthorized; scope does not match"}` を返した。一方で CQL 検索（スコープ `search:confluence`）と Jira 呼び出しはすべて正常だった。修正：Confluence REST v2 エンドポイント（`/wiki/api/v2/pages/{id}?body-format=storage`）へ切り替え、粒度スコープ `read:page:confluence` を追加した（両スコープとも manifest に追加済み。アプリバージョン 5 としてデプロイし、両インストールを更新済み）。データ層設計への帰結：ページ読み取りは v2＋粒度スコープを使う。v2 は space key ではなく `spaceId` を返すため、claim スキーマの出典参照は v2 の形に合わせる必要がある。
