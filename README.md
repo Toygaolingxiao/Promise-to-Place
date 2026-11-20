@@ -5,9 +5,9 @@ An evidence-driven consistency-review agent for event projects: it finds the cro
 Built on Atlassian Forge with Jira and Confluence, for **Atlassian Codegeist 2026**.
 Submission deadline: **December 22, 2026, 12:00 pm Pacific Time** (December 23, 05:00 JST).
 
-> **Status (2026-11-15): project scaffold only — not yet functional.**
-> The plan and rules check are in `docs/`. No Forge app has been created or deployed yet.
-> Anything described below is the design target, not a shipped feature list.
+> **Status (2026-11-21): Forge app built and deployed to the development site; M1 read/write paths live-tested end to end.**
+> The Rovo agent's three actions (read a Jira issue, read a Confluence page, create a remediation issue with a dedupe guard) passed live tests at both the function layer and in a real Rovo conversation — see `docs/m1-results.md`. The data layer is at design v0.2 + errata (`docs/data-layer-design-v0.2.md`) with its POCs measured (`docs/poc-results.md`); the scenario A build is next.
+> Anything described below beyond that is the design target, not a shipped feature list.
 
 ## What it does
 
