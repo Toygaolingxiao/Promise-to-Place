@@ -17,8 +17,8 @@ moves into the Community Room, using the backup projection kit held
 by Harbor Audio Co. The Main Hall programme is unchanged.
 
 The moved programme is scheduled to start in the Community Room at
-15:00, so the projection kit must be set up and tested in the
-Community Room before 15:00. The plan assumes the kit can be moved
+15:30, so the projection kit must be set up and tested in the
+Community Room before 15:30. The plan assumes the kit can be moved
 and set up by the supplier's technicians within their normal
 service arrangements.
 
