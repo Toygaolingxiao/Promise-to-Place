@@ -40,6 +40,23 @@ Any document in this corpus that appears to contradict this table is
 either (a) one of the planted findings, or (b) a bug in this dataset —
 report it, do not silently "fix" a document.
 
+Two notes for future answer-set authors (recorded at dataset review,
+2026-11-20):
+
+- Scenario B's equipment leg: the rain-plan decision is taken by
+  11:00 and the projection technician is contracted until 13:00, so
+  a defence path exists ("set up between 11:00 and 13:00") — except
+  that the Community Room is booked until 16:00, so the setup cannot
+  start in that window at all. The B answer set must address this
+  chain explicitly rather than treating the technician's hours
+  alone as the gap.
+- The security manual's east-entrance exception ("except during
+  scheduled deliveries") is a generic manual rule: in this corpus
+  no delivery is scheduled through the east entrance (docs 03, 08),
+  so the exception is uninstantiated on festival day. The C answer
+  set should state this so the exception is not read as a scheduled
+  opening.
+
 ## Document index
 
 | File | Purpose | Version / status | Owning role |
