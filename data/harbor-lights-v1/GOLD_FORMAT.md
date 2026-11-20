@@ -24,8 +24,15 @@ data-layer design v0.2 §13 and `evals/README.md`.
 
 ## Counting rules (the denominator discipline)
 
-For a defined scope (a named set of documents in a named dataset
-version):
+For a defined scope — a named **fact cluster** within a named set
+of documents in a named dataset version. Claims in those documents
+that belong to a different fact cluster (typically another
+scenario's material) are out of scope: they are scored by their own
+answer set, and extracting them counts as neither correct nor
+hallucinated under this one. An answer set must state its cluster
+and list the known out-of-scope material in its documents.
+
+For a defined scope:
 
 - **Gold total** = number of gold claims in scope. This number is
   published with every result. No result is reported without it.
