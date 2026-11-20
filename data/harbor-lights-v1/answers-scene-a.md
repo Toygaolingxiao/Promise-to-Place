@@ -5,8 +5,17 @@ Never feed this file to the agent, the retrieval index, or any
 prompt. Dataset: Harbor Lights v1 (`data/harbor-lights-v1/`).
 Format: `GOLD_FORMAT.md`. Scenario definition: `data/README.md`.
 
-Scope of this answer set: documents 02, 03, 04, 05, 06, 07.
+Scope of this answer set: the **Main Hall doors / sound check /
+handover fact cluster** in documents 02, 03, 04, 05, 06, 07.
 Gold total for this scope: **8 claims**.
+
+Claims in those documents that belong to other fact clusters —
+the east entrance and step-free route (Scenario C), the Community
+Room booking and the rain plan (Scenario B), the outdoor programme
+start, the 11:30 first handover as a standalone fact — are **out of
+scope** for this answer set: they are scored by their own answer
+sets, and extracting them is neither gold nor hallucination here
+(see the scope rule in `GOLD_FORMAT.md`).
 
 ## Gold claims
 
@@ -75,9 +84,10 @@ Gold total for this scope: **8 claims**.
 - Overlap: **13:00–13:30**, Main Hall
 - Required evidence: A-G1 + A-G2 + A-G3 (the promise, the check,
   and the rule that forbids admission before handover).
-  A-G4 / A-G5 / A-G6 corroborate; a finding citing only A-G1 + A-G2
-  is acceptable but weaker — the handover rule is what makes the
-  overlap a rule violation rather than a scheduling oddity.
+  A-G4 / A-G5 / A-G6 corroborate. Grading note: a finding citing
+  only A-G1 + A-G2 is **incomplete**, not acceptable — without
+  A-G3 it shows a scheduling overlap but not the rule violation,
+  and must be scored as a partial finding.
 - Acceptable explanations: the hall is promised to the public from
   13:00 while it is simultaneously reserved for a staff-only sound
   check until 13:30, and admission before handover breaches the
