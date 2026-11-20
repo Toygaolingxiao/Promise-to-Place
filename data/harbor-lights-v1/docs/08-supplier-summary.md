@@ -14,7 +14,7 @@ at the Main Hall entrances.
 
 Harbor Audio Co. provides the PA systems and the backup projection
 kit held for the rain plan. Their PA service hours on festival day
-are 10:00 to 18:00. The backup projection kit is serviced by a
+are 10:00 to 21:00. The backup projection kit is serviced by a
 separate projection technician, whose contracted hours on festival
 day are 09:00 to 13:00. Outside those hours, call-out is by
 separate arrangement only and is not currently booked.
