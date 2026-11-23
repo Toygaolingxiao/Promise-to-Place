@@ -1,6 +1,6 @@
 # POC results — data-layer design v0.2 §10 (first round, 2026-11-18)
 
-Status: POC (a) and (b) measured; POC (c) measured on both halves (function-side throughput and live fetch rates). Still open: the asUser/asApp comparison, due with the remaining POC work by 2026-11-22. Harness: temporary `pocHarness` webtrigger + `pocTick` scheduled trigger added to the app (development environment, app version 4.1.0), to be removed after the POC concludes. Platform facts from Atlassian's docs: the module is `scheduledTrigger` (intervals fiveMinute/hour/day/week, first fire about 5 minutes after deployment); scheduled-trigger functions can run up to 900 s when `timeoutSeconds` is set, vs the 25 s default cap for ordinary invocations.
+Status: POC round complete — (a), (b), (c) and the asUser/asApp comparison all measured. The comparison landed on 2026-11-23, one day past the 2026-11-22 due date; the slip is recorded here rather than backdated. The temporary harness was removed from the app after these numbers were recorded. Harness: temporary `pocHarness` webtrigger + `pocTick` scheduled trigger added to the app (development environment, app version 4.1.0), to be removed after the POC concludes. Platform facts from Atlassian's docs: the module is `scheduledTrigger` (intervals fiveMinute/hour/day/week, first fire about 5 minutes after deployment); scheduled-trigger functions can run up to 900 s when `timeoutSeconds` is set, vs the 25 s default cap for ordinary invocations.
 
 ## (a) Run resumption — engine exists
 
@@ -22,7 +22,16 @@ Measured 2026-11-18 (single run, development environment):
 - Burst test: one invocation processed 50 fixture pages (1,200-char body + one KVS write each) in 1,601 ms ≈ 32 ms per page — far inside even the 25 s default invocation cap.
 - Live Confluence fetch (2026-11-18, later the same night): the site's 6 real pages fetched 3 times each via the v2 endpoint — 18/18 HTTP 200, no errors, average 183–191 ms per fetch across two runs. A 50-page scope is therefore roughly 10 s of fetch time at sequential pace, before chunking and extraction.
 - Live Jira fetch: the new `/rest/api/3/search/jql` endpoint rejects unbounded JQL with HTTP 400 ("Unbounded JQL queries are not allowed here") — the engine must always scope its queries, which matches the user-selected-scope design. With a bounded JQL (`created >= '2020-01-01'`), cursor pagination (`nextPageToken`) returned 4 pages × 50 = 200 issues, all HTTP 200, average 299 ms per page. No 429s were observed from the product APIs at this pace; the only 429s seen all night were at the webtrigger edge under bursty test calls.
-- Still open: cost metering (Forge usage in development is not billed per call; nothing to measure yet) and the asUser/asApp comparison, due 2026-11-22.
+- Still open: cost metering only (Forge usage in development is not billed per call; nothing to measure yet).
+
+## (d) asUser vs asApp — measured 2026-11-23
+
+Method: a temporary action fetched the M1 fixtures (Confluence page 3801089 and Jira issue PTP-1) twice inside one user-invoked Rovo action call — once via `api.asApp()`, once via `api.asUser()` — and returned identity context, HTTP statuses, the page version, and a hash of the stripped page body.
+
+- Identity: the action payload's `context` object carries `accountId` (present; the site owner's), plus `cloudId`, `agentId`, `moduleKey` and `userAccess`. The §4 storage-isolation key (site × Atlassian accountId) therefore has its required input — the design no longer depends on an assumption here.
+- Confluence page: asApp HTTP 200 in 873 ms, asUser HTTP 200 in 459 ms. Same title, same version (1), same body length (315 chars) and identical body hash — content match confirmed.
+- Jira issue PTP-1: asApp HTTP 200 in 381 ms, asUser HTTP 200 in 208 ms, same summary.
+- Limit, stated plainly: this site has a single user with full access, so no permission differential could be observed — the test proves asUser works and returns identical content for content the user may see; it cannot show what asUser refuses. Design consequence: reads may run asUser so a user only ever sees what their own permissions allow, and §4's re-verification-before-showing-a-quote rule stays as the guard for the asApp path.
 
 ## Side fix landed during the POC
 
@@ -32,7 +41,7 @@ Measured 2026-11-18 (single run, development environment):
 
 # POC 结果——数据层设计 v0.2 §10（第一轮，2026-11-18）
 
-状态：(a)(b) 已测；(c) 两半都已测（函数侧吞吐 + 真实抓取速率）。未完：asUser/asApp 对比，随 POC 剩余工作在 2026-11-22 前完成。手段：给应用临时加了 `pocHarness` webtrigger 与 `pocTick` 定时触发器（development 环境，应用版本 4.1.0），POC 结束后拆除。平台事实（Atlassian 官方文档）：模块名是 `scheduledTrigger`，间隔 fiveMinute/hour/day/week，部署后约 5 分钟首次触发；定时触发的函数在设置 `timeoutSeconds` 后最长可跑 900 秒，普通调用默认上限 25 秒。
+状态：POC 本轮全部测完——(a)(b)(c) 与 asUser/asApp 对比均已出数。对比于 2026-11-23 完成，晚于 2026-11-22 期限一天；逾期如实记在此处，不回填日期。数字记录完毕后，临时脚手架已从应用拆除。手段：给应用临时加了 `pocHarness` webtrigger 与 `pocTick` 定时触发器（development 环境，应用版本 4.1.0），POC 结束后拆除。平台事实（Atlassian 官方文档）：模块名是 `scheduledTrigger`，间隔 fiveMinute/hour/day/week，部署后约 5 分钟首次触发；定时触发的函数在设置 `timeoutSeconds` 后最长可跑 900 秒，普通调用默认上限 25 秒。
 
 ## (a) 续跑——发动机存在
 
@@ -54,7 +63,16 @@ Measured 2026-11-18 (single run, development environment):
 - Burst 测试：一次调用处理 50 个夹具页（1,200 字正文 + 每页一次 KVS 写）共 1,601 ms，约 32 ms/页，远在 25 秒默认上限内。
 - 真实 Confluence 抓取（2026-11-18 当晚稍后）：本站 6 个真实页面经 v2 接口各抓 3 次——18/18 全部 HTTP 200、无错误，两轮平均每页 183–191 ms。按此推算，50 页范围顺序抓取约 10 秒（分块、抽取之前）。
 - 真实 Jira 抓取：新接口 `/rest/api/3/search/jql` 对无界 JQL 直接返回 HTTP 400（"Unbounded JQL queries are not allowed here"）——引擎必须永远带范围查询，这与「用户选定范围」的设计正好一致。带界 JQL（`created >= '2020-01-01'`）用游标分页（`nextPageToken`）取回 4 页 × 50 = 200 个 issue，全部 HTTP 200，平均 299 ms/页。这个节奏下产品 API 侧没有出现 429；当晚出现的 429 全部在 webtrigger 边缘、由密集测试调用引起。
-- 未测：费用计量（development 环境下 Forge 调用不按次计费，暂无可测之物）与 asUser/asApp 对比，2026-11-22 前完成。
+- 未测：只剩费用计量（development 环境下 Forge 调用不按次计费，暂无可测之物）。
+
+## (d) asUser 与 asApp 对比——2026-11-23 实测
+
+方法：临时 action 在一次用户触发的 Rovo action 调用内，把 M1 夹具（Confluence 页面 3801089 与 Jira issue PTP-1）以 `api.asApp()` 和 `api.asUser()` 各抓一遍，返回身份上下文、HTTP 状态、页面版本与正文（去标签后）的哈希。
+
+- 身份：action payload 的 `context` 对象带 `accountId`（存在，为站点所有人本人），另有 `cloudId`、`agentId`、`moduleKey`、`userAccess`。§4 的存储隔离键（站点 × Atlassian accountId）所需的输入成立——设计在这一点上不再依赖假设。
+- Confluence 页面：asApp HTTP 200、873 ms；asUser HTTP 200、459 ms。标题相同、版本相同（1）、正文长度相同（315 字）、正文哈希一致——内容吻合确认。
+- Jira issue PTP-1：asApp HTTP 200、381 ms；asUser HTTP 200、208 ms，标题相同。
+- 局限如实说明：本站只有一个拥有全部权限的用户，测不出权限差异——本测试证明的是 asUser 可用、且对用户有权看的内容返回完全一致；它证明不了 asUser 会拒绝什么。设计结论：读取可走 asUser，让用户永远只看到自己权限内的内容；asApp 路径继续以 §4「展示引文前复验权限」为防线。
 
 ## POC 过程中顺带落地的修复
 
@@ -64,7 +82,7 @@ Measured 2026-11-18 (single run, development environment):
 
 # POC 結果——データ層設計 v0.2 §10（第 1 ラウンド、2026-11-18）
 
-状態：(a)(b) は測定済み。(c) は両半分とも測定済み（関数側スループット＋実取得レート）。未完：asUser/asApp 比較。POC 残作業として 2026-11-22 までに実施。手段：アプリに一時的な `pocHarness` webtrigger と `pocTick` スケジュールトリガーを追加（development 環境、アプリバージョン 4.1.0）。POC 終了後に撤去する。プラットフォーム事実（Atlassian 公式ドキュメント）：モジュール名は `scheduledTrigger`、間隔は fiveMinute/hour/day/week、デプロイ後約 5 分で初回発火。スケジュールトリガーの関数は `timeoutSeconds` 設定時最大 900 秒、通常呼び出しの既定上限は 25 秒。
+状態：POC 本ラウンドは全件測定済み——(a)(b)(c) と asUser/asApp 比較のすべてに数値が出た。比較は 2026-11-23 に完了し、期限 2026-11-22 を 1 日超過した。超過はここに明記し、日付は遡らない。数値の記録後、一時ハーネスはアプリから撤去した。手段：アプリに一時的な `pocHarness` webtrigger と `pocTick` スケジュールトリガーを追加（development 環境、アプリバージョン 4.1.0）。POC 終了後に撤去する。プラットフォーム事実（Atlassian 公式ドキュメント）：モジュール名は `scheduledTrigger`、間隔は fiveMinute/hour/day/week、デプロイ後約 5 分で初回発火。スケジュールトリガーの関数は `timeoutSeconds` 設定時最大 900 秒、通常呼び出しの既定上限は 25 秒。
 
 ## (a) 継続実行——エンジンは存在する
 
@@ -86,7 +104,16 @@ Measured 2026-11-18 (single run, development environment):
 - Burst テスト：1 回の呼び出しでフィクスチャ 50 ページ（1,200 字本文＋ページごとに KVS 書き込み 1 回）を 1,601 ms、約 32 ms/ページ。25 秒の既定上限に十分収まる。
 - 実際の Confluence 取得（2026-11-18 同日夜）：このサイトの実ページ 6 件を v2 エンドポイントで各 3 回取得——18/18 すべて HTTP 200、エラーなし、2 ラウンド平均で 1 件あたり 183–191 ms。50 ページ範囲なら逐次取得で約 10 秒（チャンク化／抽出の前）。
 - 実際の Jira 取得：新しい `/rest/api/3/search/jql` エンドポイントは無制限 JQL を HTTP 400 で拒否する（"Unbounded JQL queries are not allowed here"）——エンジンは常に対象範囲を指定しなければならず、「ユーザーが範囲を選ぶ」設計と一致する。範囲付き JQL（`created >= '2020-01-01'`）ではカーソルページング（`nextPageToken`）で 4 ページ × 50 件 = 200 件の課題を取得、すべて HTTP 200、平均 299 ms/ページ。このペースでは製品 API 側の 429 は観測されなかった。当夜の 429 はすべて、テスト呼び出しの集中による webtrigger エッジ側のものだった。
-- 未測定：費用計測（development 環境では Forge の呼び出しは従量課金されず、現時点では測る対象がない）と asUser/asApp 比較。2026-11-22 までに実施。
+- 未測定：費用計測のみ（development 環境では Forge の呼び出しは従量課金されず、現時点では測る対象がない）。
+
+## (d) asUser と asApp の比較——2026-11-23 実測
+
+方法：一時アクションが、ユーザーが起動した 1 回の Rovo アクション呼び出しの中で M1 フィクスチャ（Confluence ページ 3801089 と Jira 課題 PTP-1）を `api.asApp()` と `api.asUser()` で 1 回ずつ取得し、識別コンテキスト、HTTP ステータス、ページ版数、正文（タグ除去後）のハッシュを返した。
+
+- 識別：アクション payload の `context` オブジェクトには `accountId`（存在、サイト所有者本人）のほか `cloudId`、`agentId`、`moduleKey`、`userAccess` が含まれる。§4 の保存分離キー（サイト × Atlassian accountId）に必要な入力が成立し、この点で設計は仮定に依存しなくなった。
+- Confluence ページ：asApp は HTTP 200・873 ms、asUser は HTTP 200・459 ms。タイトル同一、版数同一（1）、本文長同一（315 字）、本文ハッシュ一致——内容の一致を確認。
+- Jira 課題 PTP-1：asApp は HTTP 200・381 ms、asUser は HTTP 200・208 ms。要約は同一。
+- 限界を明記する：このサイトのユーザーは全権限を持つ 1 人だけであり、権限差は観測できなかった。本テストが証明するのは、asUser が動作し、ユーザーが閲覧できる内容については完全に同一の内容を返すことであり、asUser が何を拒否するかは証明できない。設計上の帰結：読み取りは asUser で行い、ユーザーは常に自分の権限内の内容だけを見る。asApp 経路については §4 の「引用表示前の権限再検証」が引き続き防線となる。
 
 ## POC 中に判明し、その場で直した問題
 

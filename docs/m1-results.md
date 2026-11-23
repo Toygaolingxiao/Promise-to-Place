@@ -308,3 +308,17 @@ The remaining conversation-layer checks were run the same night (23:42–23:48 J
 4. **チャットでのネガティブケース**——ページ id 999999999 に対し、エージェントの返信は原文のまま：「The read FAILED with HTTP status 404.」「競合なし」とは主張せず、内容の捏造もなかった。
 
 **M1 後半はこれで両レイヤーとも完了。** 関数レイヤーは追記二、会話レイヤーは本追記。レビューの完了条件で残るのは POC (c) の実取得の残り半分と asUser/asApp 比較で、2026-11-22 までに実施する。
+
+---
+
+## Addendum 4 (2026-11-23) — correction: the Venue Notes page version is 1, not 4
+
+Addendum 2, test 2 above records the Venue Notes page (id 3801089) as "version 4". That was wrong. On 2026-11-23 the page was fetched again twice inside one Rovo action call — via `api.asApp()` and via `api.asUser()` (the asUser/asApp comparison recorded in `docs/poc-results.md` §(d)) — and both reads returned **version 1**, with identical body hashes. A Confluence page version cannot decrease, and a fetch during the 2026-11-18 v2 work already showed version 1; the "4" in addendum 2 has no surviving source and is withdrawn. The correct record: the page has been at version 1 throughout (created 2026-11-15, never edited since). Nothing else in addendum 2 depends on the version number.
+
+## 补记 4（2026-11-23）——更正：Venue Notes 页面版本是 1，不是 4
+
+上方补记 2 的测试 2 把 Venue Notes 页面（id 3801089）记为「版本 4」，记错了。2026-11-23 在一次 Rovo action 调用内以 `api.asApp()` 与 `api.asUser()` 两种方式各抓一遍该页（即 `docs/poc-results.md` §(d) 的 asUser/asApp 对比），两次返回的都是**版本 1**，正文哈希一致。Confluence 的页面版本不可能倒退，且 2026-11-18 的 v2 修复过程中已有一次抓取显示版本 1；补记 2 的「4」没有可追溯的出处，就此撤回。正确记录：该页自始至终为版本 1（2026-11-15 创建后从未编辑）。补记 2 的其余内容不依赖这个版本号。
+
+## 補記 4（2026-11-23）——訂正：Venue Notes ページの版数は 4 ではなく 1
+
+上記の補記 2 のテスト 2 は、Venue Notes ページ（id 3801089）を「バージョン 4」と記録していたが、これは誤りだった。2026-11-23 に 1 回の Rovo アクション呼び出しの中で `api.asApp()` と `api.asUser()` の両方で同ページを取得したところ（`docs/poc-results.md` §(d) の asUser/asApp 比較）、両方とも**バージョン 1**を返し、本文ハッシュも一致した。Confluence のページ版数は減少し得ず、2026-11-18 の v2 対応中にも版数 1 を示す取得が既にあった。補記 2 の「4」には遡れる出典がなく、撤回する。正しい記録：同ページは一貫してバージョン 1（2026-11-15 の作成後、未編集）。補記 2 の他の内容はこの版数に依存しない。

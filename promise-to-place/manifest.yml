@@ -26,6 +26,7 @@ modules:
         with a summary and a description.
 
 
+
         Rules you must follow:
 
 
@@ -50,6 +51,7 @@ modules:
 
 
         5. After a successful creation, report the new issue key.
+
       conversationStarters:
         - Log a message to Forge logs
         - Read Jira issue PTP-1
@@ -147,6 +149,8 @@ app:
 permissions:
   scopes:
     - read:confluence-content.all
+    - search:confluence
+    - read:page:confluence
     - read:jira-work
     - write:jira-work
     - storage:app

@@ -1,4 +1,5 @@
-import api, { route, storage } from "@forge/api";
+import api, { route } from "@forge/api";
+import { kvs } from "@forge/kvs";
 
 // ---------------------------------------------------------------------------
 // M1 feasibility build.
@@ -117,9 +118,7 @@ export async function fetchConfluencePage(payload) {
   }
   const res = await api
     .asApp()
-    .requestConfluence(
-      route`/wiki/rest/api/content/${pageId}?expand=body.storage,version,space`
-    );
+    .requestConfluence(route`/wiki/api/v2/pages/${pageId}?body-format=storage`);
   if (!res.ok) {
     const body = await res.text();
     console.log(`fetchConfluencePage failed: HTTP ${res.status} ${body}`);
@@ -135,14 +134,14 @@ export async function fetchConfluencePage(payload) {
     status: "ok",
     id: page.id,
     title: page.title,
-    spaceKey: page.space?.key ?? null,
+    spaceId: page.spaceId ?? null,
     version: page.version?.number ?? null,
     bodyText: bodyText.slice(0, 3000),
   };
 }
 
 // ---------------------------------------------------------------------------
-// Create one remediation Task. Duplicate guard: an app-storage record keyed
+// Create one remediation Task. Duplicate guard: a KVS record keyed
 // by a hash of (projectKey, summary, description); a repeat submit returns
 // the existing issue key instead of creating a second issue.
 // ---------------------------------------------------------------------------
@@ -161,7 +160,7 @@ export async function createRemediationIssue(payload) {
   const dedupeKey = `remediation-${simpleHash(
     `${projectKey}|${summary}|${description}`
   )}`;
-  const existingKey = await storage.get(dedupeKey);
+  const existingKey = await kvs.get(dedupeKey);
   if (existingKey) {
     console.log(
       `createRemediationIssue: duplicate blocked, existing issue ${existingKey}`
@@ -196,7 +195,7 @@ export async function createRemediationIssue(payload) {
     };
   }
   const created = await res.json();
-  await storage.set(dedupeKey, created.key);
+  await kvs.set(dedupeKey, created.key);
   console.log(`createRemediationIssue: created ${created.key}`);
   return { status: "created", key: created.key, id: created.id };
 }
