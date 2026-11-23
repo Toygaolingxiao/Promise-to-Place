@@ -84,7 +84,7 @@ export async function fetchJiraIssue(payload) {
     return { status: "error", detail: "No issueKey input was provided." };
   }
   const res = await api
-    .asApp()
+    .asUser()
     .requestJira(route`/rest/api/3/issue/${issueKey}`);
   if (!res.ok) {
     const body = await res.text();
@@ -117,7 +117,7 @@ export async function fetchConfluencePage(payload) {
     return { status: "error", detail: "No pageId input was provided." };
   }
   const res = await api
-    .asApp()
+    .asUser()
     .requestConfluence(route`/wiki/api/v2/pages/${pageId}?body-format=storage`);
   if (!res.ok) {
     const body = await res.text();
@@ -175,7 +175,7 @@ export async function createRemediationIssue(payload) {
 
   const res = await api.asApp().requestJira(route`/rest/api/3/issue`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": ["application/json"] },
     body: JSON.stringify({
       fields: {
         project: { key: projectKey },
@@ -198,4 +198,322 @@ export async function createRemediationIssue(payload) {
   await kvs.set(dedupeKey, created.key);
   console.log(`createRemediationIssue: created ${created.key}`);
   return { status: "created", key: created.key, id: created.id };
+}
+
+// ---------------------------------------------------------------------------
+// Review engine (design v0.2 + errata + addenda 2/3).
+// Deterministic half lives in ./core.js: structural chunking, the verbatim
+// quote gate, value parsing from quote text, cross-checks. The agent does
+// semantic extraction by reading chunks and submitting claims; no number in
+// a stored claim comes from the agent — all values are parsed here from the
+// verified quote. Reads default to asUser (addendum 3). Runs are isolated
+// per site x Atlassian accountId (POC (b): the engine keeps its own
+// registry keys; no keyspace scans).
+// ---------------------------------------------------------------------------
+import { chunkText, buildClaim, runChecks as coreRunChecks, decodeEntities } from "./core.js";
+
+function ctxOf(payload) {
+  const c = (payload && payload.context) || {};
+  return { accountId: c.accountId || "unknown", cloudId: c.cloudId || "unknown" };
+}
+function runPrefix(payload) {
+  const { accountId, cloudId } = ctxOf(payload);
+  return `u:${cloudId}:${accountId}`;
+}
+async function loadRun(payload, runId) {
+  if (!runId) return null;
+  return (await kvs.get(`${runPrefix(payload)}:run:${runId}`)) || null;
+}
+
+// Split Confluence storage HTML into structural chunks, keeping the full
+// text: heading tags open new chunks, table rows stay on one line with
+// " | " between cells. Returns { text, chunks } built from the same lines,
+// so chunk coverage of the body text is exact by construction.
+function chunkHtml(html) {
+  const marked = (html || "")
+    .replace(/<h([1-4])[^>]*>/gi, "\n@@H@@ ")
+    .replace(/<\/h[1-4]>/gi, "\n")
+    .replace(/<\/tr>/gi, "\n")
+    .replace(/<\/t[dh]>/gi, " | ")
+    .replace(/<\/(p|li|div)>/gi, "\n")
+    .replace(/<br\s*\/?>/gi, "\n");
+  const plain = decodeEntities(marked)
+    .replace(/<[^>]*>/g, "")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'");
+  const lines = plain
+    .split("\n")
+    .map((l) => l.replace(/\s+/g, " ").trim())
+    .filter((l) => l.length > 0);
+  const chunks = [];
+  let heading = "(preamble)";
+  let buf = [];
+  const flush = () => {
+    const t = buf.join("\n").trim();
+    if (t) chunks.push({ heading, text: t });
+    buf = [];
+  };
+  for (const line of lines) {
+    if (line.startsWith("@@H@@")) {
+      flush();
+      heading = line.replace("@@H@@", "").trim();
+      buf.push(heading);
+    } else {
+      buf.push(line);
+    }
+  }
+  flush();
+  return {
+    text: lines.map((l) => l.replace("@@H@@ ", "")).join("\n"),
+    chunks: chunks.map((c, i) => ({ chunkId: `c${i}`, heading: c.heading, text: c.text })),
+  };
+}
+
+export async function startReviewRun(payload) {
+  logPayload("startReviewRun", payload);
+  const label = pickInput(payload, "label") || "review";
+  const { accountId, cloudId } = ctxOf(payload);
+  const runId = `r${Date.now().toString(36)}${Math.floor(Math.random() * 1296).toString(36)}`;
+  const run = {
+    runId, label, accountId, cloudId,
+    createdAt: new Date().toISOString(),
+    docIds: [], failures: [],
+  };
+  await kvs.set(`${runPrefix(payload)}:run:${runId}`, run);
+  return { status: "ok", runId, label };
+}
+
+async function storeDoc(payload, run, doc) {
+  await kvs.set(`${runPrefix(payload)}:run:${run.runId}:doc:${doc.docId}`, doc);
+  if (!run.docIds.includes(doc.docId)) run.docIds.push(doc.docId);
+  await kvs.set(`${runPrefix(payload)}:run:${run.runId}`, run);
+  return {
+    status: "ok",
+    docId: doc.docId,
+    title: doc.title,
+    version: doc.version,
+    chunks: doc.chunks.length,
+    bodyChars: doc.text.length,
+    chunkChars: doc.chunks.reduce((n, c) => n + c.text.length, 0),
+  };
+}
+
+export async function ingestConfluencePage(payload) {
+  return ingestConfluencePageImpl(api.asUser(), payload);
+}
+
+async function ingestConfluencePageImpl(client, payload) {
+  logPayload("ingestConfluencePage", payload);
+  const runId = pickInput(payload, "runId");
+  const pageId = pickInput(payload, "pageId");
+  const run = await loadRun(payload, runId);
+  if (!run) return { status: "error", detail: `Unknown run ${runId}. Start a run first.` };
+  if (!pageId) return { status: "error", detail: "No pageId input was provided." };
+  const res = await client.requestConfluence(
+    route`/wiki/api/v2/pages/${pageId}?body-format=storage`
+  );
+  if (!res.ok) {
+    const detail = `Reading Confluence page ${pageId} failed with HTTP ${res.status}.`;
+    run.failures.push({ kind: "page", ref: String(pageId), detail });
+    await kvs.set(`${runPrefix(payload)}:run:${runId}`, run);
+    return { status: "error", httpStatus: res.status, detail };
+  }
+  const page = await res.json();
+  const { text, chunks } = chunkHtml(page.body?.storage?.value || "");
+  const docVersion = (text.match(/Version:\s*(v[\d.]+)/i) || [])[1];
+  return storeDoc(payload, run, {
+    docId: `page-${page.id}`,
+    kind: "page",
+    title: page.title,
+    version: docVersion || (page.version?.number ? `page v${page.version.number}` : null),
+    docStatus: "current",
+    text,
+    chunks,
+  });
+}
+
+export async function ingestJiraIssue(payload) {
+  return ingestJiraIssueImpl(api.asUser(), payload);
+}
+
+async function ingestJiraIssueImpl(client, payload) {
+  logPayload("ingestJiraIssue", payload);
+  const runId = pickInput(payload, "runId");
+  const issueKey = pickInput(payload, "issueKey");
+  const run = await loadRun(payload, runId);
+  if (!run) return { status: "error", detail: `Unknown run ${runId}. Start a run first.` };
+  if (!issueKey) return { status: "error", detail: "No issueKey input was provided." };
+  const res = await client.requestJira(route`/rest/api/3/issue/${issueKey}`);
+  if (!res.ok) {
+    const detail = `Reading Jira issue ${issueKey} failed with HTTP ${res.status}.`;
+    run.failures.push({ kind: "issue", ref: String(issueKey), detail });
+    await kvs.set(`${runPrefix(payload)}:run:${runId}`, run);
+    return { status: "error", httpStatus: res.status, detail };
+  }
+  const issue = await res.json();
+  const desc = adfToText(issue.fields?.description).trim();
+  const text = [
+    `Summary: ${issue.fields?.summary ?? ""}`,
+    `Status: ${issue.fields?.status?.name ?? ""}`,
+    `Type: ${issue.fields?.issuetype?.name ?? ""}`,
+    desc ? `Description: ${desc}` : "",
+  ].filter(Boolean).join("\n");
+  const chunks = chunkText(text);
+  return storeDoc(payload, run, {
+    docId: `issue-${issue.key}`,
+    kind: "issue",
+    title: `${issue.key} — ${issue.fields?.summary ?? ""}`,
+    version: null,
+    docStatus: "current",
+    text,
+    chunks,
+  });
+}
+
+export async function getRunChunks(payload) {
+  const runId = pickInput(payload, "runId");
+  const docId = pickInput(payload, "docId");
+  const run = await loadRun(payload, runId);
+  if (!run) return { status: "error", detail: `Unknown run ${runId}.` };
+  const doc = await kvs.get(`${runPrefix(payload)}:run:${runId}:doc:${docId}`);
+  if (!doc) return { status: "error", detail: `Document ${docId} is not part of run ${runId}.` };
+  return { status: "ok", docId, title: doc.title, version: doc.version, chunks: doc.chunks };
+}
+
+export async function submitClaims(payload) {
+  logPayload("submitClaims", payload);
+  const runId = pickInput(payload, "runId");
+  const docId = pickInput(payload, "docId");
+  const claimsJson = pickInput(payload, "claimsJson");
+  const run = await loadRun(payload, runId);
+  if (!run) return { status: "error", detail: `Unknown run ${runId}.` };
+  const doc = await kvs.get(`${runPrefix(payload)}:run:${runId}:doc:${docId}`);
+  if (!doc) return { status: "error", detail: `Document ${docId} is not part of run ${runId}.` };
+  let proposed;
+  try {
+    proposed = JSON.parse(claimsJson);
+  } catch (e) {
+    return { status: "error", detail: "claimsJson is not valid JSON." };
+  }
+  if (!Array.isArray(proposed)) return { status: "error", detail: "claimsJson must be a JSON array." };
+  const claimsKey = `${runPrefix(payload)}:run:${runId}:claims`;
+  const existing = (await kvs.get(claimsKey)) || [];
+  const accepted = [];
+  const rejected = [];
+  for (const p of proposed) {
+    const claimId = p.claimId || `C-${existing.length + accepted.length + 1}`;
+    const r = buildClaim(
+      { docId: doc.docId, title: doc.title, version: doc.version, text: doc.text },
+      { ...p, claimId }
+    );
+    if (!r.ok) {
+      rejected.push({ quote: (p.quote || "").slice(0, 80), reason: r.reason });
+      continue;
+    }
+    r.claim.docStatus = doc.docStatus || "current";
+    existing.push(r.claim);
+    accepted.push({
+      claimId,
+      type: r.claim.type,
+      entity: r.claim.entity,
+      times: r.claim.times,
+      audience: r.claim.audience,
+      quoteGate: r.claim.quoteGate,
+    });
+  }
+  await kvs.set(claimsKey, existing);
+  return { status: "ok", accepted, rejected, totalClaimsInRun: existing.length };
+}
+
+function evidenceCards(claims, findings) {
+  const byId = new Map(claims.map((c) => [c.claimId, c]));
+  return findings.map((f, i) => ({
+    findingId: `F-${i + 1}`,
+    type: f.type,
+    entity: f.entity,
+    overlap: f.overlap,
+    evidence: f.evidence
+      .map((id) => byId.get(id))
+      .filter(Boolean)
+      .map((c) => ({ claimId: c.claimId, docTitle: c.docTitle, docVersion: c.docVersion, quote: c.quote })),
+  }));
+}
+
+export async function runChecks(payload) {
+  logPayload("runChecks", payload);
+  const runId = pickInput(payload, "runId");
+  const run = await loadRun(payload, runId);
+  if (!run) return { status: "error", detail: `Unknown run ${runId}.` };
+  const prefix = runPrefix(payload);
+  const claims = (await kvs.get(`${prefix}:run:${runId}:claims`)) || [];
+  const docs = [];
+  for (const docId of run.docIds) {
+    const doc = await kvs.get(`${prefix}:run:${runId}:doc:${docId}`);
+    if (doc) docs.push({ docId, title: doc.title, claims: claims.filter((c) => c.docId === docId).length });
+  }
+  const findings = coreRunChecks(claims);
+  const cards = evidenceCards(claims, findings);
+  await kvs.set(`${prefix}:run:${runId}:findings`, cards);
+  return {
+    status: "ok",
+    coverageStatus: run.failures.length > 0 ? "incomplete" : "complete",
+    failures: run.failures,
+    coverage: { documents: docs, totalClaims: claims.length },
+    findings: cards,
+  };
+}
+
+export async function getRunFindings(payload) {
+  const runId = pickInput(payload, "runId");
+  const run = await loadRun(payload, runId);
+  if (!run) return { status: "error", detail: `Unknown run ${runId}.` };
+  const prefix = runPrefix(payload);
+  const cards = (await kvs.get(`${prefix}:run:${runId}:findings`)) || [];
+  const claims = (await kvs.get(`${prefix}:run:${runId}:claims`)) || [];
+  return {
+    status: "ok",
+    coverageStatus: run.failures.length > 0 ? "incomplete" : "complete",
+    failures: run.failures,
+    totalClaims: claims.length,
+    documents: run.docIds,
+    findings: cards,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// TEMPORARY dev harness (function-layer testing without a user session).
+// Webtrigger that dispatches to the engine actions with a fixed dev
+// context; ingest runs asApp here because a webtrigger has no user —
+// the exported actions themselves use asUser, which POC (d) proved.
+// REMOVE before submission, together with the manifest webtrigger module.
+// ---------------------------------------------------------------------------
+export async function devEngineHarness(request) {
+  try {
+    const body = JSON.parse(request.body || "{}");
+    const payload = {
+      ...(body.payload || {}),
+      context: { accountId: "dev-harness", cloudId: "dev-site" },
+    };
+    const fns = {
+      startReviewRun,
+      getRunChunks,
+      submitClaims,
+      runChecks,
+      getRunFindings,
+      ingestConfluencePage: (p) => ingestConfluencePageImpl(api.asApp(), p),
+      ingestJiraIssue: (p) => ingestJiraIssueImpl(api.asApp(), p),
+    };
+    const fn = fns[body.fn];
+    if (!fn) {
+      return { statusCode: 400, headers: { "Content-Type": ["application/json"] }, body: JSON.stringify({ error: `unknown fn ${body.fn}` }) };
+    }
+    const result = await fn(payload);
+    return { statusCode: 200, headers: { "Content-Type": ["application/json"] }, body: JSON.stringify(result) };
+  } catch (e) {
+    return { statusCode: 500, headers: { "Content-Type": ["application/json"] }, body: JSON.stringify({ error: String(e).slice(0, 300) }) };
+  }
 }

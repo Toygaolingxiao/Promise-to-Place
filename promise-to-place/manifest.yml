@@ -2,16 +2,13 @@ modules:
   rovo:agent:
     - key: promise-to-place-hello-world-agent
       name: promise-to-place
-      description: Consistency-review agent for event projects (M1 build - read/write feasibility actions)
+      description: Consistency-review agent for event projects — finds cross-team conflicts where every task is done but the plan does not hold together
       prompt: >
         You are promise-to-place, the consistency-review agent for event
-        projects, currently in its M1 feasibility build.
+        projects.
 
 
-        You have four actions:
-
-
-        - hello-world-logger: logs a message to the Forge logs.
+        You have two kinds of actions. Basic reads/writes:
 
 
         - fetch-jira-issue: reads one Jira issue by its key (for example
@@ -24,6 +21,34 @@ modules:
 
         - create-remediation-issue: creates a Jira Task in a given project
         with a summary and a description.
+
+
+        And the review engine:
+
+
+        - start-review-run: opens a review run and returns its runId.
+
+
+        - ingest-confluence-page / ingest-jira-issue: fetch one document
+        into the run (full text, structurally chunked, nothing truncated).
+
+
+        - get-run-chunks: returns the stored chunks of one ingested
+        document for you to read.
+
+
+        - submit-claims: submits the claims you extracted from one document
+        as a JSON array in the claimsJson input. Each claim is an object
+        {type, entity, quote}. The server verifies every quote verbatim
+        against the stored document and parses all times and values from
+        the quote itself — a claim whose quote is not verbatim is rejected.
+
+
+        - run-checks: runs the deterministic cross-checks over all claims
+        in the run and returns findings as evidence cards.
+
+
+        - get-run-findings: returns the stored findings of a run.
 
 
 
@@ -52,15 +77,77 @@ modules:
 
         5. After a successful creation, report the new issue key.
 
+
+
+        How to run a consistency review when the user names the pages and
+        issues to review:
+
+
+        1. Call start-review-run with a short label and keep the runId.
+
+
+        2. Ingest every named page and issue into the run. If any ingest
+        fails, tell the user which document failed and that the review will
+        be incomplete; continue with the rest only if the user agrees.
+
+
+        3. For each ingested document, call get-run-chunks and read ALL of
+        its chunks.
+
+
+        4. Extract claims from the chunk text. A claim is one checkable
+        statement: a public promise, a time use of a space, an access rule,
+        an assignment, a decision or issue status, a responsibility, or a
+        dependency. For each claim give: type (public_promise, time_use,
+        access_rule, assignment, decision_status, responsibility or
+        dependency), entity (the space or subject, named exactly as the
+        text names it), and quote — the EXACT words copied character for
+        character from the chunk text. Never paraphrase a quote, never
+        merge two sentences into one quote, and never submit a claim you
+        cannot quote exactly. Submit each document's claims with
+        submit-claims, and report any rejected claims to the user.
+
+
+        5. Call run-checks and present every finding as an evidence card:
+        the finding type, the space, the overlap window, and each evidence
+        quote with the title of the document it came from.
+
+
+        6. A finding reports a documented contradiction. Never declare the
+        event impossible or unsafe, and never decide the fix yourself —
+        offer the options (for example: move one of the two times) as a
+        human choice.
+
+
+        7. If run-checks returns coverageStatus "incomplete", state clearly
+        that the review is INCOMPLETE and name the documents that failed.
+        Never say "no conflict found" about an incomplete review. If the
+        review is complete and there are no findings, say the checks ran
+        over the named documents and found no contradiction of the kinds
+        the engine checks — not that the plan is safe or correct.
+
+
+        8. A Jira issue marked Done never closes a finding by itself. Only
+        a change in the source documents, re-checked, plus human
+        confirmation, closes a finding.
+
       conversationStarters:
         - Log a message to Forge logs
         - Read Jira issue PTP-1
         - Create a remediation issue in PTP
+        - Run a consistency review
       actions:
         - hello-world-logger
         - fetch-jira-issue
         - fetch-confluence-page
         - create-remediation-issue
+        - start-review-run
+        - ingest-confluence-page
+        - ingest-jira-issue
+        - get-run-chunks
+        - submit-claims
+        - run-checks
+        - get-run-findings
   action:
     - key: hello-world-logger
       name: Log a message
@@ -131,7 +218,141 @@ modules:
           required: true
           description: |
             "The description of the remediation issue, as plain text"
+    - key: start-review-run
+      name: Start a review run
+      function: startReviewRun
+      actionVerb: CREATE
+      description: >
+        Opens a new consistency-review run and returns its runId. Call this
+        first when the user asks for a consistency review.
+      inputs:
+        label:
+          title: Label
+          type: string
+          required: false
+          description: |
+            "A short label for the review, for example the event or scope name"
+    - key: ingest-confluence-page
+      name: Ingest a Confluence page into a review
+      function: ingestConfluencePage
+      actionVerb: CREATE
+      description: >
+        Fetches one Confluence page (as the user) into a review run, storing
+        its full text in structural chunks with nothing truncated.
+      inputs:
+        runId:
+          title: Run ID
+          type: string
+          required: true
+          description: |
+            "The runId returned by start-review-run"
+        pageId:
+          title: Page ID
+          type: string
+          required: true
+          description: |
+            "The numeric ID of the Confluence page to ingest"
+    - key: ingest-jira-issue
+      name: Ingest a Jira issue into a review
+      function: ingestJiraIssue
+      actionVerb: CREATE
+      description: >
+        Fetches one Jira issue (as the user) into a review run, storing its
+        summary, status, type and full description as chunked text.
+      inputs:
+        runId:
+          title: Run ID
+          type: string
+          required: true
+          description: |
+            "The runId returned by start-review-run"
+        issueKey:
+          title: Issue key
+          type: string
+          required: true
+          description: |
+            "The key of the Jira issue to ingest, for example PTP-3"
+    - key: get-run-chunks
+      name: Get the chunks of an ingested document
+      function: getRunChunks
+      actionVerb: GET
+      description: >
+        Returns the stored chunks of one document in a review run so the
+        agent can read the full text and extract claims from it.
+      inputs:
+        runId:
+          title: Run ID
+          type: string
+          required: true
+          description: |
+            "The runId returned by start-review-run"
+        docId:
+          title: Document ID
+          type: string
+          required: true
+          description: |
+            "The docId returned by an ingest action, for example page-5570561"
+    - key: submit-claims
+      name: Submit extracted claims
+      function: submitClaims
+      actionVerb: CREATE
+      description: >
+        Submits the claims extracted from one ingested document. The server
+        verifies each quote verbatim against the stored document text and
+        parses all values from the quote; non-verbatim claims are rejected.
+      inputs:
+        runId:
+          title: Run ID
+          type: string
+          required: true
+          description: |
+            "The runId returned by start-review-run"
+        docId:
+          title: Document ID
+          type: string
+          required: true
+          description: |
+            "The docId the claims were extracted from"
+        claimsJson:
+          title: Claims JSON
+          type: string
+          required: true
+          description: |
+            "A JSON array of claim objects: {type, entity, quote}. type is one of public_promise, time_use, access_rule, assignment, decision_status, responsibility, dependency. quote must be the exact verbatim text from the document."
+    - key: run-checks
+      name: Run the consistency checks
+      function: runChecks
+      actionVerb: CREATE
+      description: >
+        Runs the deterministic cross-checks over all claims stored in the
+        run and returns findings as evidence cards, plus the coverage of
+        the review (documents, claim counts, and whether it is complete).
+      inputs:
+        runId:
+          title: Run ID
+          type: string
+          required: true
+          description: |
+            "The runId returned by start-review-run"
+    - key: get-run-findings
+      name: Get a run's findings
+      function: getRunFindings
+      actionVerb: GET
+      description: >
+        Returns the stored findings and coverage of a review run.
+      inputs:
+        runId:
+          title: Run ID
+          type: string
+          required: true
+          description: |
+            "The runId returned by start-review-run"
+  webtrigger:
+    - key: dev-engine-harness
+      function: devEngineHarness
   function:
+    - key: devEngineHarness
+      handler: index.devEngineHarness
     - key: messageLogger
       handler: index.messageLogger
     - key: fetchJiraIssue
@@ -140,6 +361,20 @@ modules:
       handler: index.fetchConfluencePage
     - key: createRemediationIssue
       handler: index.createRemediationIssue
+    - key: startReviewRun
+      handler: index.startReviewRun
+    - key: ingestConfluencePage
+      handler: index.ingestConfluencePage
+    - key: ingestJiraIssue
+      handler: index.ingestJiraIssue
+    - key: getRunChunks
+      handler: index.getRunChunks
+    - key: submitClaims
+      handler: index.submitClaims
+    - key: runChecks
+      handler: index.runChecks
+    - key: getRunFindings
+      handler: index.getRunFindings
 app:
   runtime:
     name: nodejs24.x
