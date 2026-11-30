@@ -5,11 +5,9 @@ An evidence-driven consistency-review agent for event projects: it finds the cro
 Built on Atlassian Forge with Jira and Confluence, for **Atlassian Codegeist 2026**.
 Submission deadline: **December 22, 2026, 12:00 pm Pacific Time** (December 23, 05:00 JST).
 
-> **Status (2026-11-21): Forge app built and deployed to the development site; M1 read/write paths live-tested end to end.**
-> The Rovo agent's three actions (read a Jira issue, read a Confluence page, create a remediation issue with a dedupe guard) passed live tests at both the function layer and in a real Rovo conversation — see `docs/m1-results.md`. The data layer is at design v0.2 + errata (`docs/data-layer-design-v0.2.md`) with its POCs measured (`docs/poc-results.md`); the scenario A build is next.
-> Anything described below beyond that is the design target, not a shipped feature list.
+> **Status (2026-11-30):** The Forge/Rovo app and M1 read/write flows are live-tested at the function and conversation layers; the data-layer POCs are complete. The deterministic Scenario A engine has passed local tests and a first live function-layer run (`docs/w2-scenario-a-record.md`). The Rovo-driven extraction/presentation pass and the remaining product loop are not yet complete. See the current milestone status below; planned behavior is not a shipped feature list.
 
-## What it does
+## Product behavior (design target)
 
 A coordinator selects the Confluence pages and Jira issues that describe the current plan for an event. Promise to Place then:
 
@@ -45,24 +43,26 @@ No real company data, code or documents are used anywhere in this project.
 
 | Path | Contents |
 | --- | --- |
-| `app/` | The Forge app (to be scaffolded with `forge create` in milestone M1 — see `app/README.md`) |
-| `data/` | The synthetic Harbor Lights dataset plan and, later, the dataset itself |
-| `evals/` | Evaluation design: metrics, baselines, hidden answer set rules |
-| `docs/` | Product plan, verified competition rules check, open decisions, Devpost story draft |
+| `promise-to-place/` | The Forge app: Rovo agent, action handlers, and deterministic Scenario A engine |
+| `app/` | Historical app setup notes and design target; the actual Forge app lives in `promise-to-place/` |
+| `data/` | Synthetic Harbor Lights corpus; Scenario A gold answers are present, B/C answer sets remain |
+| `evals/` | Evaluation criteria, development adversarial set, and independent holdout set |
+| `docs/` | Product and data-layer design, experiment records, milestone status, and submission drafts |
 
 ## Roadmap
 
 | Milestone | Content | Status |
 | --- | --- | --- |
-| M0 | Scope and requirements alignment | In progress — see `docs/open-decisions.md` |
-| M1 | Platform feasibility: read one Confluence page and one Jira issue on a personal dev site; one controlled, approved write | Not started |
-| M2 | Synthetic dataset, structured facts, hidden answer set, deterministic checks without the model | Not started |
-| M3 | Core review loop: scope → evidence cards → human decision → remediation issue → re-check | Not started |
+| M0 | Scope and requirements alignment | Core design decisions recorded; operational decisions remain open — see `docs/open-decisions.md` |
+| M1 | Platform feasibility and controlled read/write | Complete; function- and conversation-layer checks recorded in `docs/m1-results.md` |
+| M1.5 | Data-layer feasibility POCs | Complete; measurements and constraints in `docs/poc-results.md` |
+| M2 | Dataset, claim extraction, deterministic checks, evidence cards | In progress; Scenario A deterministic engine and first live function-layer pass are recorded; Rovo-layer acceptance and evaluation gates remain, including the 20% over-unknown incomplete gate (not yet wired) |
+| M3 | Core review loop: scope → evidence cards → human decision → remediation issue → re-check | Not complete; approval-token write path and finding re-check/closure lifecycle remain |
 | M4 | Reliability: baseline comparison, failure injection, one round of user feedback | Not started |
 | M5 | Reproducible delivery: install instructions, evaluation report, demo video (< 5 min, public on YouTube), submission | Not started |
 
 ## Competition notes
 
-- Category and bonus-prize selection are recorded in `docs/open-decisions.md`.
+- The current category and bonus-prize recommendations, and whether they have been decided, are tracked in `docs/open-decisions.md`.
 - All submission materials will be in English.
 - License: to be decided before submission.

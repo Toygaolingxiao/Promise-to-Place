@@ -1,36 +1,10 @@
-# Forge App — Placeholder
+# App directory note
 
-Nothing has been created here yet, deliberately.
+**Status (2026-11-30):** This directory is a documentation placeholder, not the Forge app. The actual app was scaffolded and is maintained in [`../promise-to-place/`](../promise-to-place/), with its manifest and source under that directory.
 
-The Forge app will be scaffolded in milestone **M1** with the official CLI, on the owner's personal Atlassian account and personal development site:
+The app's M1 read/write checks and data-layer feasibility POCs are complete. The deterministic Scenario A engine is implemented and has passed a first live function-layer run. The broader review loop (Rovo-layer extraction acceptance, approval-token-protected remediation, finding re-check/closure, and B/C scenarios) is still in progress. See:
 
-```bash
-npm install -g @forge/cli
-forge login
-forge site provision        # Codegeist dev site: Jira, Confluence, JSM, Rovo Enterprise, 90 days
-forge create                # generates manifest.yml with a real app ID
-forge install --demo-site
-```
-
-The manifest and app ID must come from `forge create` — they are **not** hand-written in advance, so this folder intentionally contains no fake manifest or stub code.
-
-## Planned structure (design target, from plan v0.1)
-
-```text
-app/
-  manifest.yml          # Forge app definition incl. the rovo:agent module (created by forge create)
-  src/
-    index.*             # app entry / resolvers
-    review/             # review orchestration: scope, extraction, checks, findings lifecycle
-    adapters/           # Confluence and Jira access through Forge API / Rovo actions
-    checks/             # deterministic checks: time intervals, quantities, versions, citation verification
-  static/               # UI assets if a custom UI is used
-```
-
-## M1 acceptance checks (from plan v0.1)
-
-- Read one Confluence page and one Jira issue on the personal dev site, through the app, and record the scopes actually required.
-- Perform one controlled write: create one remediation issue **only after explicit user approval** of the exact target and text.
-- Repeat the same write request and confirm no duplicate issue is created (idempotency).
-- Request an inaccessible page and confirm the failure is reported as a failure — never silently treated as "no problem found".
-- Record Rovo availability, quotas and any costs observed. Costs are unknown until measured; nothing here is assumed to be zero.
+- [`../docs/m1-results.md`](../docs/m1-results.md) — M1 live checks
+- [`../docs/poc-results.md`](../docs/poc-results.md) — data-layer POCs
+- [`../docs/w2-scenario-a-record.md`](../docs/w2-scenario-a-record.md) — Scenario A implementation and remaining work
+- [`../promise-to-place/AGENTS.md`](../promise-to-place/AGENTS.md) — Forge implementation constraints

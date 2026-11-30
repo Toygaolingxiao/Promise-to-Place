@@ -3,8 +3,14 @@
 *This report is trilingual: English first, then 中文， then 日本語. All three
 versions state the same facts.*
 
-Date: 2026-11-15 (JST). Recorded from live work on the author's personal accounts.
-Anything not listed as verified here is still unverified.
+> **Current status (2026-11-30): M1 is complete.** The 2026-11-18 function-layer and live Rovo conversation checks below close the read/write, duplicate-guard, and failure-reporting acceptance items. The 2026-11-23 asUser/asApp comparison is recorded in `docs/poc-results.md`. Earlier “still open” statements in this report are historical snapshots and are superseded by the later addenda.
+>
+> **当前状态（2026-11-30）：M1 已完成。** 2026-11-18 的函数层与 Rovo 实际对话测试已关闭读写、重复防护和失败报告验收项。2026-11-23 的 asUser/asApp 对比见 `docs/poc-results.md`。本文较早出现的“仍未完成”均为历史快照，以后续补记为准。
+>
+> **現在の状態（2026-11-30）：M1 は完了。** 2026-11-18 の関数レイヤーと Rovo 実会話テストにより、読み書き、重複防止、失敗報告の受け入れ項目を完了した。2026-11-23 の asUser/asApp 比較は `docs/poc-results.md` を参照。本文中の古い「未完了」記述は当時の記録であり、後続の追記が優先される。
+
+Baseline date: 2026-11-15 (JST), recorded from live work on the author's personal accounts.
+The baseline statements below describe that date; later dated addenda in this report supersede them where applicable.
 
 ---
 

@@ -94,3 +94,16 @@ evidence set.
 - Increment 2: server-side approval token bound to the finding hash,
   remediation creation from a finding, and the re-check/close flow
   (design §9/§11).
+
+## Status update (2026-11-30)
+
+The items above remain the latest recorded W2 status; this repository
+contains no later acceptance record for the Rovo-driven review-engine
+test or Increment 2. The dev webtrigger harness also remains in the
+manifest and must be removed before submission. The 20% over-unknown
+threshold was decided on 2026-11-25, but the v7.3.0 engine does not yet
+calculate that rate or force `incomplete` when it is exceeded (see the
+data-layer design addendum 4). Scenario B/C answer sets and the
+independent evaluation set for those scenarios are also still
+outstanding. Do not describe those gates or flows as shipped until
+implementation and verification are recorded.
