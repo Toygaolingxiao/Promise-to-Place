@@ -66,14 +66,6 @@ function textToAdf(text) {
   };
 }
 
-function simpleHash(str) {
-  let h = 5381;
-  for (let i = 0; i < str.length; i++) {
-    h = ((h << 5) + h + str.charCodeAt(i)) >>> 0;
-  }
-  return h.toString(36);
-}
-
 // ---------------------------------------------------------------------------
 // Read one Jira issue by key.
 // ---------------------------------------------------------------------------
@@ -157,7 +149,35 @@ export async function createRemediationIssue(payload) {
     };
   }
 
-  const dedupeKey = `remediation-${simpleHash(
+  // Finding-bound creation (design §11): when runId + findingId +
+  // approvalToken are supplied, the token must exist under that run, be
+  // unused, and its stored content hash must equal the finding's CURRENT
+  // content hash — an approval never carries over to a changed finding.
+  const runId = pickInput(payload, "runId");
+  const findingId = pickInput(payload, "findingId");
+  const approvalToken = pickInput(payload, "approvalToken");
+  let tokenKey = null;
+  let tokenRecord = null;
+  if (runId || findingId || approvalToken) {
+    if (!runId || !findingId || !approvalToken) {
+      return { status: "error", detail: "runId, findingId and approvalToken must be supplied together." };
+    }
+    const run = await loadRun(payload, runId);
+    if (!run) return { status: "error", detail: `Unknown run ${runId}.` };
+    const prefix = runPrefix(payload);
+    tokenKey = `${prefix}:run:${runId}:token:${approvalToken}`;
+    tokenRecord = await kvs.get(tokenKey);
+    if (!tokenRecord) return { status: "error", detail: "Approval token not found for this run." };
+    if (tokenRecord.used) return { status: "error", detail: "Approval token has already been used." };
+    const cards = (await kvs.get(`${prefix}:run:${runId}:findings`)) || [];
+    const card = cards.find((c) => c.findingId === findingId);
+    if (!card) return { status: "error", detail: `Finding ${findingId} not found in run ${runId}.` };
+    if (findingContentHash(card) !== tokenRecord.contentHash) {
+      return { status: "error", detail: "The finding has changed since this approval was issued. Ask the user to approve the current finding." };
+    }
+  }
+
+  const dedupeKey = `remediation-${sha256Hex(
     `${projectKey}|${summary}|${description}`
   )}`;
   const existingKey = await kvs.get(dedupeKey);
@@ -197,6 +217,14 @@ export async function createRemediationIssue(payload) {
   const created = await res.json();
   await kvs.set(dedupeKey, created.key);
   console.log(`createRemediationIssue: created ${created.key}`);
+  if (tokenKey && tokenRecord) {
+    const prefix = runPrefix(payload);
+    await kvs.set(tokenKey, { ...tokenRecord, used: true, usedAt: new Date().toISOString(), issueKey: created.key });
+    await kvs.set(`${prefix}:run:${runId}:finding:${findingId}:remediation`, {
+      issueKey: created.key, contentHash: tokenRecord.contentHash, createdAt: new Date().toISOString(),
+    });
+    return { status: "created", key: created.key, id: created.id, findingId, contentHash: tokenRecord.contentHash };
+  }
   return { status: "created", key: created.key, id: created.id };
 }
 
@@ -210,7 +238,7 @@ export async function createRemediationIssue(payload) {
 // per site x Atlassian accountId (POC (b): the engine keeps its own
 // registry keys; no keyspace scans).
 // ---------------------------------------------------------------------------
-import { chunkText, buildClaim, runChecks as coreRunChecks, decodeEntities, applyUnknownGate } from "./core.js";
+import { chunkText, buildClaim, runChecks as coreRunChecks, decodeEntities, applyUnknownGate, sha256Hex, findingContentHash, findingStillHolds } from "./core.js";
 
 function ctxOf(payload) {
   const c = (payload && payload.context) || {};
@@ -494,6 +522,92 @@ export async function getRunFindings(payload) {
   };
 }
 
+
+// ---------------------------------------------------------------------------
+// Closure flow (design v0.2 §9/§11): approval token -> remediation issue
+// bound to the finding -> re-check against a fresh run -> human-confirmed
+// close. A finding never closes because an issue is Done; it closes when
+// a fresh review of the sources no longer reproduces the contradiction
+// (pending-close) AND a human confirms the close.
+// ---------------------------------------------------------------------------
+export async function issueApprovalToken(payload) {
+  logPayload("issueApprovalToken", payload);
+  const runId = pickInput(payload, "runId");
+  const findingId = pickInput(payload, "findingId");
+  const run = await loadRun(payload, runId);
+  if (!run) return { status: "error", detail: `Unknown run ${runId}.` };
+  const prefix = runPrefix(payload);
+  const cards = (await kvs.get(`${prefix}:run:${runId}:findings`)) || [];
+  const card = cards.find((c) => c.findingId === findingId);
+  if (!card) return { status: "error", detail: `Finding ${findingId} not found in run ${runId}. Run the checks first.` };
+  const contentHash = findingContentHash(card);
+  const token = `at${Date.now().toString(36)}${Math.floor(Math.random() * 36 ** 8).toString(36)}${Math.floor(Math.random() * 36 ** 8).toString(36)}`;
+  await kvs.set(`${prefix}:run:${runId}:token:${token}`, {
+    runId, findingId, contentHash, used: false, createdAt: new Date().toISOString(),
+  });
+  return {
+    status: "ok", approvalToken: token, runId, findingId, contentHash,
+    finding: { type: card.type, entity: card.entity, overlap: card.overlap, evidenceCount: (card.evidence || []).length },
+    detail: "One-time token bound to this finding's current content. If the finding changes, the token stops working.",
+  };
+}
+
+export async function recheckFinding(payload) {
+  logPayload("recheckFinding", payload);
+  const runId = pickInput(payload, "runId");
+  const findingId = pickInput(payload, "findingId");
+  const recheckRunId = pickInput(payload, "recheckRunId");
+  const run = await loadRun(payload, runId);
+  if (!run) return { status: "error", detail: `Unknown run ${runId}.` };
+  const recheckRun = await loadRun(payload, recheckRunId);
+  if (!recheckRun) return { status: "error", detail: `Unknown recheck run ${recheckRunId}. Run a fresh review first.` };
+  const prefix = runPrefix(payload);
+  const cards = (await kvs.get(`${prefix}:run:${runId}:findings`)) || [];
+  const card = cards.find((c) => c.findingId === findingId);
+  if (!card) return { status: "error", detail: `Finding ${findingId} not found in run ${runId}.` };
+  const freshCards = (await kvs.get(`${prefix}:run:${recheckRunId}:findings`)) || [];
+  const holds = findingStillHolds(freshCards, card);
+  const state = {
+    findingId,
+    state: holds ? "open" : "pending_close",
+    checkedAt: new Date().toISOString(),
+    recheckRunId,
+    detail: holds
+      ? "The fresh review still reproduces this contradiction from the current sources."
+      : "The fresh review no longer reproduces this contradiction. A human must still confirm the close.",
+  };
+  await kvs.set(`${prefix}:run:${runId}:finding:${findingId}:state`, state);
+  return { status: "ok", ...state };
+}
+
+export async function confirmCloseFinding(payload) {
+  logPayload("confirmCloseFinding", payload);
+  const runId = pickInput(payload, "runId");
+  const findingId = pickInput(payload, "findingId");
+  const run = await loadRun(payload, runId);
+  if (!run) return { status: "error", detail: `Unknown run ${runId}.` };
+  const prefix = runPrefix(payload);
+  const key = `${prefix}:run:${runId}:finding:${findingId}:state`;
+  const state = await kvs.get(key);
+  if (!state || state.state !== "pending_close") {
+    return { status: "error", detail: "This finding is not pending close. A re-check must first show the contradiction is gone from the sources." };
+  }
+  const closed = { ...state, state: "closed", closedAt: new Date().toISOString(), closedBy: ctxOf(payload).accountId };
+  await kvs.set(key, closed);
+  return { status: "ok", ...closed };
+}
+
+export async function getFindingState(payload) {
+  const runId = pickInput(payload, "runId");
+  const findingId = pickInput(payload, "findingId");
+  const run = await loadRun(payload, runId);
+  if (!run) return { status: "error", detail: `Unknown run ${runId}.` };
+  const prefix = runPrefix(payload);
+  const state = await kvs.get(`${prefix}:run:${runId}:finding:${findingId}:state`);
+  const remediation = await kvs.get(`${prefix}:run:${runId}:finding:${findingId}:remediation`);
+  return { status: "ok", runId, findingId, state: state || { findingId, state: "open" }, remediation: remediation || null };
+}
+
 // ---------------------------------------------------------------------------
 // TEMPORARY dev harness (function-layer testing without a user session).
 // Webtrigger that dispatches to the engine actions with a fixed dev
@@ -514,6 +628,11 @@ export async function devEngineHarness(request) {
       submitClaims,
       runChecks,
       getRunFindings,
+      issueApprovalToken,
+      createRemediationIssue,
+      recheckFinding,
+      confirmCloseFinding,
+      getFindingState,
       ingestConfluencePage: (p) => ingestConfluencePageImpl(api.asApp(), p),
       ingestJiraIssue: (p) => ingestJiraIssueImpl(api.asApp(), p),
     };

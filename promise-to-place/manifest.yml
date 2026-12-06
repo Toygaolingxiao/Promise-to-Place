@@ -136,6 +136,20 @@ modules:
         a change in the source documents, re-checked, plus human
         confirmation, closes a finding.
 
+
+        9. Closing the loop on a finding, when the user wants a remediation
+        issue: present the finding and the exact issue text, and only after
+        the user approves, call issue-approval-token for that finding, then
+        create-remediation-issue with the same runId, the findingId and the
+        approvalToken. If the token is refused because the finding changed,
+        show the current finding and ask again — never retry around it.
+        After the sources have been edited, run a fresh review over the
+        same documents and call recheck-finding with the original runId,
+        the findingId and the fresh runId. If it reports pending_close,
+        tell the user the contradiction is gone from the sources and ask
+        whether to close the finding; only on their explicit yes call
+        confirm-close-finding.
+
       conversationStarters:
         - Log a message to Forge logs
         - Read Jira issue PTP-1
@@ -153,6 +167,10 @@ modules:
         - submit-claims
         - run-checks
         - get-run-findings
+        - issue-approval-token
+        - recheck-finding
+        - confirm-close-finding
+        - get-finding-state
   action:
     - key: hello-world-logger
       name: Log a message
@@ -223,6 +241,24 @@ modules:
           required: true
           description: |
             "The description of the remediation issue, as plain text"
+        runId:
+          title: Run ID
+          type: string
+          required: false
+          description: |
+            "When creating the issue for a review finding, the runId of the run that produced the finding. Must be given together with findingId and approvalToken."
+        findingId:
+          title: Finding ID
+          type: string
+          required: false
+          description: |
+            "The finding this issue remediates, for example F-1. Must be given together with runId and approvalToken."
+        approvalToken:
+          title: Approval token
+          type: string
+          required: false
+          description: |
+            "The one-time token returned by issue-approval-token for this finding. Must be given together with runId and findingId."
     - key: start-review-run
       name: Start a review run
       function: startReviewRun
@@ -352,6 +388,95 @@ modules:
           required: true
           description: |
             "The runId returned by start-review-run"
+    - key: issue-approval-token
+      name: Issue an approval token for a finding
+      function: issueApprovalToken
+      actionVerb: CREATE
+      description: >
+        Issues a one-time approval token bound to a finding's current
+        content. Call only after the user approves a remediation issue
+        for the finding; pass the token to create-remediation-issue.
+      inputs:
+        runId:
+          title: Run ID
+          type: string
+          required: true
+          description: |
+            "The runId of the run that produced the finding"
+        findingId:
+          title: Finding ID
+          type: string
+          required: true
+          description: |
+            "The finding to bind the approval to, for example F-1"
+    - key: recheck-finding
+      name: Re-check a finding against a fresh review
+      function: recheckFinding
+      actionVerb: CREATE
+      description: >
+        Compares a finding with a fresh review run over the current
+        sources. If the contradiction is no longer reproduced, the
+        finding becomes pending_close; a human must still confirm.
+      inputs:
+        runId:
+          title: Original run ID
+          type: string
+          required: true
+          description: |
+            "The runId of the run that produced the finding"
+        findingId:
+          title: Finding ID
+          type: string
+          required: true
+          description: |
+            "The finding to re-check, for example F-1"
+        recheckRunId:
+          title: Re-check run ID
+          type: string
+          required: true
+          description: |
+            "The runId of the fresh review run over the current sources"
+    - key: confirm-close-finding
+      name: Confirm closing a finding
+      function: confirmCloseFinding
+      actionVerb: CREATE
+      description: >
+        Records the human decision to close a finding. Only works when
+        the finding is pending_close. Call only when the user explicitly
+        confirms the close.
+      inputs:
+        runId:
+          title: Run ID
+          type: string
+          required: true
+          description: |
+            "The runId of the run that produced the finding"
+        findingId:
+          title: Finding ID
+          type: string
+          required: true
+          description: |
+            "The finding to close, for example F-1"
+    - key: get-finding-state
+      name: Get a finding's state
+      function: getFindingState
+      actionVerb: GET
+      description: >
+        Returns a finding's closure state (open, pending_close or
+        closed) and the remediation issue bound to it, if any.
+      inputs:
+        runId:
+          title: Run ID
+          type: string
+          required: true
+          description: |
+            "The runId of the run that produced the finding"
+        findingId:
+          title: Finding ID
+          type: string
+          required: true
+          description: |
+            "The finding to look up, for example F-1"
   webtrigger:
     - key: dev-engine-harness
       function: devEngineHarness
@@ -380,6 +505,14 @@ modules:
       handler: index.runChecks
     - key: getRunFindings
       handler: index.getRunFindings
+    - key: issueApprovalToken
+      handler: index.issueApprovalToken
+    - key: recheckFinding
+      handler: index.recheckFinding
+    - key: confirmCloseFinding
+      handler: index.confirmCloseFinding
+    - key: getFindingState
+      handler: index.getFindingState
 app:
   runtime:
     name: nodejs24.x
