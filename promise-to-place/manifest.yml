@@ -477,12 +477,7 @@ modules:
           required: true
           description: |
             "The finding to look up, for example F-1"
-  webtrigger:
-    - key: dev-engine-harness
-      function: devEngineHarness
   function:
-    - key: devEngineHarness
-      handler: index.devEngineHarness
     - key: messageLogger
       handler: index.messageLogger
     - key: fetchJiraIssue

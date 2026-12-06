@@ -47,3 +47,14 @@ Forge lint rejects an action `description` longer than 255 characters
 (the v7.5.0 first deploy failed on a 297-character description; the
 lint position it reports is not the offending field's line). New
 action descriptions stay under ~200 characters.
+
+## Follow-up (2026-12-07): dev harness removed
+
+The temporary dev harness (webtrigger + dispatcher function) was
+removed from the app and the manifest, deployed as v7.6.0, and both
+installs confirmed at the latest version. Probing the old harness
+URL now returns an edge 424 with no dispatcher response — the
+endpoint no longer executes. If function-layer live testing is
+needed again before the freeze (e.g. for the scenario-B chain), the
+harness goes back in for that test only and comes out in the same
+deploy cycle.
