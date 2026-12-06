@@ -94,3 +94,19 @@ evidence set.
 - Increment 2: server-side approval token bound to the finding hash,
   remediation creation from a finding, and the re-check/close flow
   (design §9/§11).
+
+## Follow-up (2026-12-06): over-unknown gate wired (app v7.4.0)
+
+Design addendum 5 records the operational definition. Local core
+test: 33/33 (26 scenario A checks + 7 gate checks: decision_status
+is not unknown; 2/11 = 18.2% does not fire; 3/12 = 25% fires and
+downgrades). Live harness verification on the dev site:
+
+- Standard scenario A run: coverage complete, 9 claims, unknown 0,
+  share 0, gate not fired, single confirmed finding — unchanged.
+- Control run (5 gold claims): complete, share 0, confirmed.
+- Gate run (same 5 + 3 claims submitted as type "unknown"): 8
+  claims, unknown share 0.375 > 0.20 — coverageStatus incomplete,
+  unknownGateFired true, and the finding downgraded from
+  confirmed_conflict to unconfirmed_overlap with
+  downgradeReason "unknown_share_above_threshold".

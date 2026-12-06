@@ -155,6 +155,45 @@ function overlapOf(a, b) {
   return null;
 }
 
+
+// ---------------------------------------------------------------------------
+// Over-unknown gate (design v0.2 §17.3 + addendum 4; threshold fixed at 20%
+// by the owner, 2026-11-25; operational definition in addendum 5).
+// A claim counts as UNKNOWN when it was extracted and quote-verified but
+// cannot be classified from its own quote text:
+//   - its submitted type is "unknown", or
+//   - it declares a time-bearing type (public_promise / time_use) yet the
+//     server's parse of the quote yields no time and no audience, or
+//   - it declares access_rule yet no rule polarity parses from the quote.
+// decision_status and other deliberately inert types are classifications,
+// not unknowns. The denominator is the run's accepted claims; claims an
+// extractor never submits are invisible to any server-side count — that
+// limit is stated wherever the share is reported.
+// ---------------------------------------------------------------------------
+const UNKNOWN_THRESHOLD = 0.2;
+
+function isUnknownClaim(c) {
+  if (c.type === "unknown") return true;
+  if ((c.type === "public_promise" || c.type === "time_use") && c.times && c.times.kind === "none" && (!c.audience || c.audience === "unstated")) return true;
+  if (c.type === "access_rule" && (!c.rule || !c.rule.polarity)) return true;
+  return false;
+}
+
+function applyUnknownGate(findings, claims) {
+  const totalClaims = claims.length;
+  const unknownClaims = claims.filter(isUnknownClaim).length;
+  const unknownShare = totalClaims > 0 ? unknownClaims / totalClaims : 0;
+  const gateFired = totalClaims > 0 && unknownShare > UNKNOWN_THRESHOLD;
+  const gated = gateFired
+    ? findings.map((f) =>
+        f.type === "confirmed_conflict"
+          ? { ...f, type: "unconfirmed_overlap", downgradeReason: "unknown_share_above_threshold" }
+          : f
+      )
+    : findings;
+  return { findings: gated, totalClaims, unknownClaims, unknownShare, gateFired };
+}
+
 function runChecks(claims) {
   const findings = [];
   const usable = claims.filter((c) => c.docStatus === "current" || !c.docStatus);
@@ -211,4 +250,4 @@ function runChecks(claims) {
   return [...merged.values()];
 }
 
-export { chunkText, verifyQuote, parseTimes, parseAudience, parseAccessRule, buildClaim, runChecks, fmtTime, decodeEntities };
+export { chunkText, verifyQuote, parseTimes, parseAudience, parseAccessRule, buildClaim, runChecks, fmtTime, decodeEntities, isUnknownClaim, applyUnknownGate, UNKNOWN_THRESHOLD };

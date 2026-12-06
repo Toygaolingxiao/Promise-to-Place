@@ -121,6 +121,11 @@ modules:
 
         7. If run-checks returns coverageStatus "incomplete", state clearly
         that the review is INCOMPLETE and name the documents that failed.
+        If the coverage block reports unknownGateFired true, the review is
+        incomplete because too many extracted items could not be classified
+        from their quotes (unknownShare above 0.20): say that, report the
+        unknownShare, and present any finding of type "unconfirmed_overlap"
+        as unconfirmed — never as a confirmed conflict.
         Never say "no conflict found" about an incomplete review. If the
         review is complete and there are no findings, say the checks ran
         over the named documents and found no contradiction of the kinds

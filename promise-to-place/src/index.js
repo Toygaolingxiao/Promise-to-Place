@@ -210,7 +210,7 @@ export async function createRemediationIssue(payload) {
 // per site x Atlassian accountId (POC (b): the engine keeps its own
 // registry keys; no keyspace scans).
 // ---------------------------------------------------------------------------
-import { chunkText, buildClaim, runChecks as coreRunChecks, decodeEntities } from "./core.js";
+import { chunkText, buildClaim, runChecks as coreRunChecks, decodeEntities, applyUnknownGate } from "./core.js";
 
 function ctxOf(payload) {
   const c = (payload && payload.context) || {};
@@ -455,14 +455,22 @@ export async function runChecks(payload) {
     const doc = await kvs.get(`${prefix}:run:${runId}:doc:${docId}`);
     if (doc) docs.push({ docId, title: doc.title, claims: claims.filter((c) => c.docId === docId).length });
   }
-  const findings = coreRunChecks(claims);
-  const cards = evidenceCards(claims, findings);
+  const gated = applyUnknownGate(coreRunChecks(claims), claims);
+  const cards = evidenceCards(claims, gated.findings);
+  const coverageBlock = {
+    documents: docs,
+    totalClaims: gated.totalClaims,
+    unknownClaims: gated.unknownClaims,
+    unknownShare: Math.round(gated.unknownShare * 1000) / 1000,
+    unknownGateFired: gated.gateFired,
+  };
   await kvs.set(`${prefix}:run:${runId}:findings`, cards);
+  await kvs.set(`${prefix}:run:${runId}:coverage`, coverageBlock);
   return {
     status: "ok",
-    coverageStatus: run.failures.length > 0 ? "incomplete" : "complete",
+    coverageStatus: run.failures.length > 0 || gated.gateFired ? "incomplete" : "complete",
     failures: run.failures,
-    coverage: { documents: docs, totalClaims: claims.length },
+    coverage: coverageBlock,
     findings: cards,
   };
 }
@@ -474,11 +482,13 @@ export async function getRunFindings(payload) {
   const prefix = runPrefix(payload);
   const cards = (await kvs.get(`${prefix}:run:${runId}:findings`)) || [];
   const claims = (await kvs.get(`${prefix}:run:${runId}:claims`)) || [];
+  const storedCoverage = await kvs.get(`${prefix}:run:${runId}:coverage`);
   return {
     status: "ok",
-    coverageStatus: run.failures.length > 0 ? "incomplete" : "complete",
+    coverageStatus: run.failures.length > 0 || storedCoverage?.unknownGateFired ? "incomplete" : "complete",
     failures: run.failures,
     totalClaims: claims.length,
+    coverage: storedCoverage || null,
     documents: run.docIds,
     findings: cards,
   };
