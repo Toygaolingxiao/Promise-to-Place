@@ -3,8 +3,9 @@
 // the verbatim quote gate, value parsing FROM THE QUOTE TEXT (the LLM may
 // propose a claim, but numbers are parsed here, never taken from the LLM),
 // and the deterministic cross-checks for time-use / promise / access-rule
-// claims. The agent (Rovo) does semantic extraction; everything in this
-// file is machine-checkable.
+// claims plus dependency / availability / service-window claims. The agent
+// (Rovo) does semantic extraction; everything in this file is
+// machine-checkable.
 
 // ---------------------------------------------------------------------------
 // Structural chunking: split on markdown/heading structure and table blocks.
@@ -111,11 +112,97 @@ function parseAccessRule(quote) {
   };
 }
 
+// Entity keys are deliberately boring: case, punctuation and a trailing
+// parenthetical qualifier do not create a different entity. This lets
+// "Community Room (moved programme)" join to "Community Room", and
+// "Backup projection kit (setup)" join to the same kit's service window,
+// while keeping genuinely different services (PA systems) apart.
+function normalizeEntity(entity) {
+  return String(entity || "")
+    .toLowerCase()
+    .replace(/\([^)]*\)/g, " ")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim()
+    .replace(/\s+/g, " ");
+}
+
+function parseDurationMinutes(quote) {
+  const q = String(quote || "").toLowerCase();
+  const hourMinute = q.match(/\b(\d+(?:\.\d+)?)\s*(?:hours?|hrs?)\s*(?:and\s*)?(\d+)\s*(?:minutes?|mins?)\b/);
+  if (hourMinute) return Math.round(Number(hourMinute[1]) * 60 + Number(hourMinute[2]));
+  const hours = q.match(/\b(\d+(?:\.\d+)?)\s*(?:hours?|hrs?)\b/);
+  if (hours) return Math.round(Number(hours[1]) * 60);
+  const minutes = q.match(/\b(\d+)\s*(?:minutes?|mins?)\b/);
+  if (minutes) return Number(minutes[1]);
+  return null;
+}
+
+function firstTimeAfter(quote, pattern) {
+  const m = String(quote || "").match(pattern);
+  if (!m) return null;
+  const time = m[0].match(/\b([01]?\d|2[0-3]):[0-5]\d\b/);
+  return time ? toMinutes(time[0]) : null;
+}
+
+// Semantic features are parsed from the verified quote, not accepted from
+// the extracting model. The model may propose links (subject / dependsOn /
+// targetEntity / serviceEntity); polarity, deadlines, assumption status and
+// durations below all come from the quote text itself.
+function parseClaimSemantics(type, quote) {
+  const q = String(quote || "");
+  const lower = q.toLowerCase();
+  const times = parseTimes(q);
+  const setupDeadline = firstTimeAfter(
+    q,
+    /(?:set up|setup|tested|ready|installed)[^.]{0,120}?\bbefore\s+(?:[01]?\d|2[0-3]):[0-5]\d\b/i
+  );
+  const decisionDeadline = firstTimeAfter(
+    q,
+    /(?:decides|decision|switching|switch)[^.]{0,120}?\bby\s+(?:[01]?\d|2[0-3]):[0-5]\d\b/i
+  );
+  const noOutsideCoverage =
+    /outside those hours|outside (?:the|contracted|service) hours/i.test(q) &&
+    /not currently booked|not booked|no call[- ]?out|separate arrangement only/i.test(q);
+  const documentedArrangement =
+    !noOutsideCoverage &&
+    (/\b(?:booked|arranged|contracted)\b[^.]{0,100}\b(?:set up|setup|attend|install|test)\b/i.test(q) ||
+      /\b(?:technician|engineer|supplier)\b[^.]{0,80}\b(?:booked|arranged|scheduled|contracted)\b[^.]{0,80}\b(?:set up|setup|attend|install|test)\b/i.test(q)) &&
+    !/\bassume[sd]?\b/i.test(q);
+  return {
+    booked: /\bbooked\b|\breserved\b|\bunavailable\b|\bnot available\b/i.test(q),
+    available:
+      !/\bnot available\b|\bunavailable\b/i.test(q) &&
+      /\bavailable\b|\bfree\b|\bopen for\b/i.test(q),
+    scheduledStart:
+      /\bscheduled to start\b|\bstarts?\b[^.]{0,80}\b(?:in|at)\b/i.test(q) && times.kind !== "none",
+    setupRequired: /\bset up\b|\bsetup\b|\binstalled\b|\btested\b/i.test(q),
+    setupDeadline,
+    decisionDeadline,
+    assumed: /\bassume[sd]?\b|\bassumption\b/i.test(q),
+    move: /\bmoves?\b|\bmoved\b|\brelocat/i.test(q),
+    serviceWindow: type === "service_window" && times.kind === "interval",
+    noOutsideCoverage,
+    documentedArrangement,
+    requiresReadyBy: /\bmust be (?:ready|set up|installed|tested)\b|\bready by\b/i.test(q),
+    leadTimeMinutes: parseDurationMinutes(q),
+  };
+}
+
+function cleanLink(value) {
+  return typeof value === "string" && value.trim() ? value.trim().slice(0, 160) : null;
+}
+function cleanLinks(value) {
+  if (Array.isArray(value)) return value.map(cleanLink).filter(Boolean).slice(0, 8);
+  const one = cleanLink(value);
+  return one ? [one] : [];
+}
+
 // Build the checked claim record from a proposed claim + its source text.
 // Returns { ok, claim } or { ok: false, reason }.
 function buildClaim(doc, proposed) {
   const gate = verifyQuote(doc.text, proposed.quote);
   if (!gate.ok) return { ok: false, reason: "quote_not_verbatim" };
+  const semantics = parseClaimSemantics(proposed.type, proposed.quote);
   const claim = {
     claimId: proposed.claimId || null,
     docId: doc.docId,
@@ -123,10 +210,17 @@ function buildClaim(doc, proposed) {
     docVersion: doc.version || null,
     type: proposed.type,
     entity: proposed.entity,
+    entityKey: normalizeEntity(proposed.entity),
+    subject: cleanLink(proposed.subject),
+    dependsOn: cleanLinks(proposed.dependsOn),
+    targetEntity: cleanLink(proposed.targetEntity),
+    serviceEntity: cleanLink(proposed.serviceEntity),
     quote: proposed.quote,
     quoteGate: gate.mode,
     times: parseTimes(proposed.quote),
     audience: parseAudience(proposed.quote),
+    semantics,
+    leadTimeMinutes: semantics.leadTimeMinutes,
   };
   if (proposed.type === "access_rule") claim.rule = parseAccessRule(proposed.quote);
   return { ok: true, claim };
@@ -176,6 +270,14 @@ function isUnknownClaim(c) {
   if (c.type === "unknown") return true;
   if ((c.type === "public_promise" || c.type === "time_use") && c.times && c.times.kind === "none" && (!c.audience || c.audience === "unstated")) return true;
   if (c.type === "access_rule" && (!c.rule || !c.rule.polarity)) return true;
+  const s = c.semantics || {};
+  if (c.type === "availability" && (!c.times || c.times.kind !== "interval" || (!s.booked && !s.available))) return true;
+  if (c.type === "service_window" && !s.serviceWindow && !s.noOutsideCoverage && !s.documentedArrangement) return true;
+  if (
+    c.type === "dependency" &&
+    !s.assumed && !s.move && !s.setupRequired && s.decisionDeadline == null &&
+    !(c.dependsOn || []).length && !c.targetEntity && !c.serviceEntity
+  ) return true;
   return false;
 }
 
@@ -194,9 +296,31 @@ function applyUnknownGate(findings, claims) {
   return { findings: gated, totalClaims, unknownClaims, unknownShare, gateFired };
 }
 
-function runChecks(claims) {
+function entityKeyOf(c) {
+  return c.entityKey || normalizeEntity(c.entity);
+}
+function claimSemantics(c) {
+  return c.semantics || parseClaimSemantics(c.type, c.quote);
+}
+function uniqueIds(ids) {
+  return [...new Set(ids.filter(Boolean))];
+}
+function intervalText(times) {
+  return times && times.kind === "interval" ? `${fmtTime(times.start)}–${fmtTime(times.end)}` : null;
+}
+function pointOrIntervalOverlap(a, b) {
+  if (!a || !b || b.kind !== "interval") return null;
+  if (a.kind === "point") return a.at >= b.start && a.at < b.end ? [a.at, b.end] : null;
+  if (a.kind === "interval") {
+    const start = Math.max(a.start, b.start);
+    const end = Math.min(a.end, b.end);
+    return start < end ? [start, end] : null;
+  }
+  return null;
+}
+
+function checkAudienceOverlaps(usable) {
   const findings = [];
-  const usable = claims.filter((c) => c.docStatus === "current" || !c.docStatus);
   const publics = usable.filter(
     (c) => (c.type === "public_promise" || c.type === "time_use") && c.audience === "public" && c.times.kind !== "none"
   );
@@ -214,6 +338,7 @@ function runChecks(claims) {
       );
       const ruleForActivity = supporting.find((r) => r.rule.mentionsSoundCheck);
       const base = {
+        kind: "audience_overlap",
         entity: pub.entity,
         overlap: `${fmtTime(ov[0])}–${fmtTime(ov[1])}`,
         evidence: [pub.claimId, staff.claimId],
@@ -250,6 +375,189 @@ function runChecks(claims) {
   return [...merged.values()];
 }
 
+// A scheduled use of a space inside an asserted booking of that same space
+// is a confirmed conflict: both sides are stated facts. This is B-F1's
+// shape, kept separate from the equipment evidence gap below.
+function checkBookedSpaceConflicts(usable) {
+  const findings = [];
+  const bookings = usable.filter(
+    (c) => c.type === "availability" && claimSemantics(c).booked && c.times.kind === "interval"
+  );
+  const scheduled = usable.filter((c) => {
+    const s = claimSemantics(c);
+    return (
+      ["time_use", "public_promise", "dependency"].includes(c.type) &&
+      (s.scheduledStart || s.setupDeadline != null) &&
+      c.times.kind !== "none"
+    );
+  });
+  for (const use of scheduled) {
+    const locationKey = normalizeEntity(use.targetEntity || use.entity);
+    for (const booking of bookings) {
+      if (entityKeyOf(booking) !== locationKey) continue;
+      const ov = pointOrIntervalOverlap(use.times, booking.times);
+      if (!ov) continue;
+      const move = usable.find((c) => {
+        const s = claimSemantics(c);
+        return (
+          c.type === "dependency" && s.move &&
+          (normalizeEntity(c.targetEntity) === locationKey || normalizeEntity(c.quote).includes(locationKey))
+        );
+      });
+      findings.push({
+        kind: "booked_space_conflict",
+        type: "confirmed_conflict",
+        entity: booking.entity,
+        overlap: `${fmtTime(ov[0])}–${fmtTime(ov[1])}`,
+        evidence: uniqueIds([use.claimId, booking.claimId, move && move.claimId]),
+        detail:
+          `The scheduled use falls inside the documented booking ` +
+          `${intervalText(booking.times)} for ${booking.entity}; the space first ` +
+          `becomes available at ${fmtTime(booking.times.end)}.`,
+        windows: {
+          scheduled: use.times.kind === "point" ? fmtTime(use.times.at) : intervalText(use.times),
+          booked: intervalText(booking.times),
+        },
+      });
+    }
+  }
+  return findings;
+}
+
+function serviceKeyForSetup(setup, usable) {
+  const explicit = setup.serviceEntity || (setup.dependsOn || [])[0];
+  if (explicit) return normalizeEntity(explicit);
+  const quoteKey = normalizeEntity(setup.quote);
+  const service = usable.find((c) => {
+    if (c.type !== "service_window" || !claimSemantics(c).serviceWindow) return false;
+    const tokens = entityKeyOf(c).split(" ").filter((t) => t.length > 2);
+    return tokens.length > 0 && tokens.filter((t) => quoteKey.includes(t)).length >= Math.min(2, tokens.length);
+  });
+  return service ? entityKeyOf(service) : entityKeyOf(setup);
+}
+
+function sameService(c, serviceKey) {
+  return entityKeyOf(c) === serviceKey || normalizeEntity(c.serviceEntity) === serviceKey;
+}
+
+// Dependency / service-window chain. The full B shape produces an
+// evidence_gap, never a confirmed conflict: the plan's basis is an
+// assumption and no document establishes an arrangement. A partial chain
+// degrades to needs_human_judgement with the missing legs named; in
+// particular, setup deadline + technician hours alone (without the room
+// booking and the no-call-out fact) must not be reported as the gap.
+function checkDependencyGaps(usable) {
+  const findings = [];
+  const setups = usable.filter((c) => claimSemantics(c).setupDeadline != null);
+  for (const setup of setups) {
+    const s = claimSemantics(setup);
+    const deadline = s.setupDeadline;
+    const locationKey = normalizeEntity(setup.targetEntity || setup.entity);
+    const serviceKey = serviceKeyForSetup(setup, usable);
+    const booking = usable.find(
+      (c) =>
+        c.type === "availability" && claimSemantics(c).booked &&
+        entityKeyOf(c) === locationKey && c.times.kind === "interval" &&
+        c.times.start < deadline && c.times.end > deadline - 1
+    );
+    const serviceWindow = usable.find(
+      (c) => c.type === "service_window" && claimSemantics(c).serviceWindow && sameService(c, serviceKey)
+    );
+    const noCoverage = usable.find(
+      (c) => c.type === "service_window" && claimSemantics(c).noOutsideCoverage && sameService(c, serviceKey)
+    );
+    const assumption = usable.find((c) => {
+      const cs = claimSemantics(c);
+      return c.type === "dependency" && cs.assumed &&
+        (entityKeyOf(c) === serviceKey || sameService(c, serviceKey) || /set up|setup|supplier|technician/i.test(c.quote));
+    });
+    const decision = usable.find(
+      (c) => c.type === "dependency" && claimSemantics(c).decisionDeadline != null
+    );
+    const documented = usable.find((c) => {
+      const cs = claimSemantics(c);
+      return cs.documentedArrangement &&
+        (sameService(c, serviceKey) || entityKeyOf(c) === serviceKey || normalizeEntity(c.targetEntity) === locationKey);
+    });
+    if (documented) continue;
+
+    const missing = [];
+    if (!booking) missing.push("room booking / availability for the setup location");
+    if (!serviceWindow) missing.push("contracted service window for the equipment");
+    if (!noCoverage) missing.push("whether call-out outside the service window is booked");
+    if (!assumption) missing.push("the plan's stated basis for the setup arrangement");
+    const leadTime = setup.leadTimeMinutes ?? s.leadTimeMinutes ?? null;
+    if (leadTime == null) missing.push("setup duration (lead time)");
+
+    const evidence = uniqueIds([
+      setup.claimId,
+      booking && booking.claimId,
+      serviceWindow && serviceWindow.claimId,
+      noCoverage && noCoverage.claimId,
+      assumption && assumption.claimId,
+      decision && decision.claimId,
+    ]);
+    const windows = {
+      setupDeadline: `before ${fmtTime(deadline)}`,
+      decisionBy: decision ? fmtTime(claimSemantics(decision).decisionDeadline) : null,
+      roomBooked: booking ? intervalText(booking.times) : null,
+      serviceWindow: serviceWindow ? intervalText(serviceWindow.times) : null,
+      leadTimeMinutes: leadTime,
+    };
+
+    if (booking && serviceWindow && noCoverage && assumption) {
+      const beforeBooking = decision && claimSemantics(decision).decisionDeadline < booking.times.start
+        ? `The location's allocation before ${fmtTime(booking.times.start)} is undocumented; `
+        : "";
+      findings.push({
+        kind: "dependency_evidence_gap",
+        type: "evidence_gap",
+        entity: serviceWindow.entity,
+        overlap: `before ${fmtTime(deadline)}`,
+        evidence,
+        missing,
+        windows,
+        detail:
+          `No documented arrangement covers the setup before ${fmtTime(deadline)}. ` +
+          beforeBooking +
+          `the location is booked ${intervalText(booking.times)}, the contracted ` +
+          `service window is ${intervalText(serviceWindow.times)}, and no call-out ` +
+          `outside those hours is booked. The plan's basis is an assumption` +
+          (leadTime == null ? ", and the setup duration is not documented." : "."),
+      });
+    } else if (booking || serviceWindow || noCoverage || assumption) {
+      findings.push({
+        kind: "dependency_chain_incomplete",
+        type: "needs_human_judgement",
+        entity: setup.entity,
+        overlap: `before ${fmtTime(deadline)}`,
+        evidence,
+        missing,
+        windows,
+        detail:
+          "The dependency chain is incomplete in the extracted claims, so no " +
+          "confirmed conflict or evidence gap is claimed. Missing: " + missing.join("; ") + ".",
+      });
+    }
+  }
+  return findings;
+}
+
+function runChecks(claims) {
+  const usable = claims.filter((c) => c.docStatus === "current" || !c.docStatus);
+  const findings = [
+    ...checkAudienceOverlaps(usable),
+    ...checkBookedSpaceConflicts(usable),
+    ...checkDependencyGaps(usable),
+  ];
+  const seen = new Set();
+  return findings.filter((f) => {
+    const key = `${f.kind || f.type}|${f.type}|${normalizeEntity(f.entity)}|${f.overlap}|${[...f.evidence].sort().join(",")}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
 
 // ---------------------------------------------------------------------------
 // Closure support (design v0.2 §9/§11): a finding's content hash binds a
@@ -320,11 +628,17 @@ function findingContentHash(card) {
   return sha256Hex(`${card.entity}\n${card.overlap}\n${ev}`);
 }
 
-const CONTRADICTION_TYPES = ["confirmed_conflict", "unconfirmed_overlap", "overlap_needs_rule"];
+const CONTRADICTION_TYPES = [
+  "confirmed_conflict",
+  "unconfirmed_overlap",
+  "overlap_needs_rule",
+  "evidence_gap",
+  "needs_human_judgement",
+];
 function findingStillHolds(freshCards, card) {
   return (freshCards || []).some(
     (f) => f.entity === card.entity && f.overlap === card.overlap && CONTRADICTION_TYPES.includes(f.type)
   );
 }
 
-export { chunkText, verifyQuote, parseTimes, parseAudience, parseAccessRule, buildClaim, runChecks, fmtTime, decodeEntities, isUnknownClaim, applyUnknownGate, UNKNOWN_THRESHOLD, sha256Hex, findingContentHash, findingStillHolds };
+export { chunkText, verifyQuote, parseTimes, parseAudience, parseAccessRule, parseClaimSemantics, parseDurationMinutes, normalizeEntity, buildClaim, runChecks, fmtTime, decodeEntities, isUnknownClaim, applyUnknownGate, UNKNOWN_THRESHOLD, sha256Hex, findingContentHash, findingStillHolds };

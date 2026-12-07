@@ -193,7 +193,7 @@ export async function createRemediationIssue(payload) {
     };
   }
 
-  const res = await api.asApp().requestJira(route`/rest/api/3/issue`, {
+  const res = await api.asUser().requestJira(route`/rest/api/3/issue`, {
     method: "POST",
     headers: { "Content-Type": ["application/json"] },
     body: JSON.stringify({
@@ -223,6 +223,7 @@ export async function createRemediationIssue(payload) {
     await kvs.set(`${prefix}:run:${runId}:finding:${findingId}:remediation`, {
       issueKey: created.key, contentHash: tokenRecord.contentHash, createdAt: new Date().toISOString(),
     });
+    await registerMonitoredFinding(payload, runId, findingId, created.key);
     return { status: "created", key: created.key, id: created.id, findingId, contentHash: tokenRecord.contentHash };
   }
   return { status: "created", key: created.key, id: created.id };
@@ -251,6 +252,149 @@ function runPrefix(payload) {
 async function loadRun(payload, runId) {
   if (!runId) return null;
   return (await kvs.get(`${runPrefix(payload)}:run:${runId}`)) || null;
+}
+
+// ---------------------------------------------------------------------------
+// Scheduled source-change monitoring. When a remediation issue is created
+// for a finding, the finding's source documents are registered by hash.
+// A five-minute scheduled trigger re-reads those sources as the app and,
+// if any text changed, marks the finding needs_recheck. It never closes
+// or pending-closes a finding by itself: semantic re-extraction still
+// happens in a fresh agent review, followed by recheck-finding and human
+// confirmation. Registry entries live under their own keys (no keyspace
+// scan); the index key holds only entry ids.
+// ---------------------------------------------------------------------------
+const MONITOR_INDEX_KEY = "monitored-findings:index";
+function monitorEntryKey(id) {
+  return `monitored-findings:${sha256Hex(id)}`;
+}
+function monitorId(payload, runId, findingId) {
+  const { accountId, cloudId } = ctxOf(payload);
+  return `${cloudId}:${accountId}:${runId}:${findingId}`;
+}
+async function registerMonitoredFinding(payload, runId, findingId, issueKey) {
+  const run = await loadRun(payload, runId);
+  if (!run) return null;
+  const prefix = runPrefix(payload);
+  const docs = [];
+  for (const docId of run.docIds || []) {
+    const doc = await kvs.get(`${prefix}:run:${runId}:doc:${docId}`);
+    if (!doc) continue;
+    const kind = doc.kind || (docId.startsWith("page-") ? "page" : "issue");
+    const ref = docId.startsWith("page-") ? docId.slice(5) : docId.startsWith("issue-") ? docId.slice(6) : docId;
+    docs.push({
+      docId,
+      kind,
+      ref,
+      title: doc.title,
+      version: doc.version || null,
+      textHash: sha256Hex(doc.text || ""),
+    });
+  }
+  const entry = {
+    id: monitorId(payload, runId, findingId),
+    prefix,
+    runId,
+    findingId,
+    issueKey,
+    state: "open",
+    docs,
+    registeredAt: new Date().toISOString(),
+    lastCheckedAt: null,
+    changedDocs: [],
+    fetchErrors: [],
+  };
+  await kvs.set(monitorEntryKey(entry.id), entry);
+  const index = (await kvs.get(MONITOR_INDEX_KEY)) || [];
+  if (!index.includes(entry.id)) {
+    index.push(entry.id);
+    await kvs.set(MONITOR_INDEX_KEY, index);
+  }
+  return entry;
+}
+async function updateMonitoredFinding(payload, runId, findingId, patch) {
+  const key = monitorEntryKey(monitorId(payload, runId, findingId));
+  const entry = await kvs.get(key);
+  if (!entry) return null;
+  const updated = { ...entry, ...patch, lastCheckedAt: new Date().toISOString() };
+  await kvs.set(key, updated);
+  return updated;
+}
+async function fetchMonitoredDocText(doc) {
+  if (doc.kind === "page") {
+    const res = await api.asApp().requestConfluence(
+      route`/wiki/api/v2/pages/${doc.ref}?body-format=storage`
+    );
+    if (!res.ok) return { error: `HTTP ${res.status}` };
+    const page = await res.json();
+    return { text: chunkHtml(page.body?.storage?.value || "").text };
+  }
+  const res = await api.asApp().requestJira(route`/rest/api/3/issue/${doc.ref}`);
+  if (!res.ok) return { error: `HTTP ${res.status}` };
+  const issue = await res.json();
+  const desc = adfToText(issue.fields?.description).trim();
+  return {
+    text: [
+      `Summary: ${issue.fields?.summary ?? ""}`,
+      `Status: ${issue.fields?.status?.name ?? ""}`,
+      `Type: ${issue.fields?.issuetype?.name ?? ""}`,
+      desc ? `Description: ${desc}` : "",
+    ].filter(Boolean).join("\n"),
+  };
+}
+export async function monitorFindingSources(payload) {
+  const index = (await kvs.get(MONITOR_INDEX_KEY)) || [];
+  let checked = 0;
+  let changed = 0;
+  let errors = 0;
+  for (const id of index) {
+    const entry = await kvs.get(monitorEntryKey(id));
+    if (!entry || entry.state === "closed") continue;
+    const changedDocs = [];
+    const fetchErrors = [];
+    for (const doc of entry.docs || []) {
+      const fetched = await fetchMonitoredDocText(doc);
+      if (fetched.error) {
+        fetchErrors.push({ docId: doc.docId, error: fetched.error });
+      } else if (sha256Hex(fetched.text || "") !== doc.textHash) {
+        changedDocs.push({ docId: doc.docId, title: doc.title });
+      }
+    }
+    checked += 1;
+    errors += fetchErrors.length;
+    const now = new Date().toISOString();
+    if (changedDocs.length > 0) {
+      changed += 1;
+      const stateKey = `${entry.prefix}:run:${entry.runId}:finding:${entry.findingId}:state`;
+      const existing = await kvs.get(stateKey);
+      if (!existing || existing.state !== "closed") {
+        await kvs.set(stateKey, {
+          findingId: entry.findingId,
+          state: "needs_recheck",
+          checkedAt: now,
+          changedDocs,
+          detail:
+            "A source document changed since the finding was registered. " +
+            "Run a fresh review over the current sources, then re-check this finding.",
+        });
+      }
+      await kvs.set(monitorEntryKey(id), {
+        ...entry,
+        state: "needs_recheck",
+        changedDocs,
+        fetchErrors,
+        lastCheckedAt: now,
+      });
+    } else {
+      await kvs.set(monitorEntryKey(id), {
+        ...entry,
+        fetchErrors,
+        lastCheckedAt: now,
+      });
+    }
+  }
+  console.log(`monitorFindingSources checked=${checked} changed=${changed} errors=${errors}`);
+  return { status: "ok", checked, changed, errors };
 }
 
 // Split Confluence storage HTML into structural chunks, keeping the full
@@ -448,8 +592,10 @@ export async function submitClaims(payload) {
       claimId,
       type: r.claim.type,
       entity: r.claim.entity,
+      entityKey: r.claim.entityKey,
       times: r.claim.times,
       audience: r.claim.audience,
+      semantics: r.claim.semantics,
       quoteGate: r.claim.quoteGate,
     });
   }
@@ -461,9 +607,14 @@ function evidenceCards(claims, findings) {
   const byId = new Map(claims.map((c) => [c.claimId, c]));
   return findings.map((f, i) => ({
     findingId: `F-${i + 1}`,
+    kind: f.kind || null,
     type: f.type,
     entity: f.entity,
     overlap: f.overlap,
+    detail: f.detail || null,
+    missing: f.missing || null,
+    windows: f.windows || null,
+    downgradeReason: f.downgradeReason || null,
     evidence: f.evidence
       .map((id) => byId.get(id))
       .filter(Boolean)
@@ -577,6 +728,7 @@ export async function recheckFinding(payload) {
       : "The fresh review no longer reproduces this contradiction. A human must still confirm the close.",
   };
   await kvs.set(`${prefix}:run:${runId}:finding:${findingId}:state`, state);
+  await updateMonitoredFinding(payload, runId, findingId, { state: state.state, changedDocs: [] });
   return { status: "ok", ...state };
 }
 
@@ -594,6 +746,7 @@ export async function confirmCloseFinding(payload) {
   }
   const closed = { ...state, state: "closed", closedAt: new Date().toISOString(), closedBy: ctxOf(payload).accountId };
   await kvs.set(key, closed);
+  await updateMonitoredFinding(payload, runId, findingId, { state: "closed" });
   return { status: "ok", ...closed };
 }
 

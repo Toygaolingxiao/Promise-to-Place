@@ -39,9 +39,11 @@ modules:
 
         - submit-claims: submits the claims you extracted from one document
         as a JSON array in the claimsJson input. Each claim is an object
-        {type, entity, quote}. The server verifies every quote verbatim
-        against the stored document and parses all times and values from
-        the quote itself — a claim whose quote is not verbatim is rejected.
+        {type, entity, quote}, plus subject, dependsOn, targetEntity and
+        serviceEntity when the text states those links. The server verifies
+        every quote verbatim against the stored document and parses all
+        times and values from the quote itself — a claim whose quote is not
+        verbatim is rejected.
 
 
         - run-checks: runs the deterministic cross-checks over all claims
@@ -97,20 +99,31 @@ modules:
 
         4. Extract claims from the chunk text. A claim is one checkable
         statement: a public promise, a time use of a space, an access rule,
-        an assignment, a decision or issue status, a responsibility, or a
-        dependency. For each claim give: type (public_promise, time_use,
-        access_rule, assignment, decision_status, responsibility or
-        dependency), entity (the space or subject, named exactly as the
-        text names it), and quote — the EXACT words copied character for
-        character from the chunk text. Never paraphrase a quote, never
-        merge two sentences into one quote, and never submit a claim you
-        cannot quote exactly. Submit each document's claims with
-        submit-claims, and report any rejected claims to the user.
+        an assignment, a decision or issue status, a responsibility, a
+        dependency, a space/resource availability or booking, or a service
+        window. For each claim give: type (public_promise, time_use,
+        access_rule, assignment, decision_status, responsibility,
+        dependency, availability or service_window), entity (the space,
+        equipment, service or subject, named exactly as the text names it),
+        and quote — the EXACT words copied character for character from the
+        chunk text. For dependency claims also give subject, dependsOn,
+        targetEntity and serviceEntity when the text states them; never
+        invent a link the text does not state. Extract booking intervals as
+        availability, contracted hours and call-out coverage as
+        service_window, and assumptions, decisions and moves as dependency.
+        Never paraphrase a quote, never merge two sentences into one quote,
+        and never submit a claim you cannot quote exactly. Submit each
+        document's claims with submit-claims, and report any rejected
+        claims to the user.
 
 
         5. Call run-checks and present every finding as an evidence card:
-        the finding type, the space, the overlap window, and each evidence
-        quote with the title of the document it came from.
+        the finding type, the entity, the overlap or deadline window, the
+        detail and missing items when the card provides them, and each
+        evidence quote with the title of the document it came from. Keep
+        confirmed conflicts, evidence gaps and needs-human-judgement
+        findings separate; never merge them into one finding or upgrade a
+        gap into a conflict.
 
 
         6. A finding reports a documented contradiction. Never declare the
@@ -145,10 +158,12 @@ modules:
         show the current finding and ask again — never retry around it.
         After the sources have been edited, run a fresh review over the
         same documents and call recheck-finding with the original runId,
-        the findingId and the fresh runId. If it reports pending_close,
-        tell the user the contradiction is gone from the sources and ask
-        whether to close the finding; only on their explicit yes call
-        confirm-close-finding.
+        the findingId and the fresh runId. If get-finding-state reports
+        needs_recheck, a source changed since the finding was registered:
+        run that fresh review and re-check before saying anything about
+        closure. If recheck-finding reports pending_close, tell the user
+        the contradiction is gone from the sources and ask whether to close
+        the finding; only on their explicit yes call confirm-close-finding.
 
       conversationStarters:
         - Log a message to Forge logs
@@ -359,7 +374,7 @@ modules:
           type: string
           required: true
           description: |
-            "A JSON array of claim objects: {type, entity, quote}. type is one of public_promise, time_use, access_rule, assignment, decision_status, responsibility, dependency. quote must be the exact verbatim text from the document."
+            "A JSON array of claim objects: {type, entity, quote, subject?, dependsOn?, targetEntity?, serviceEntity?}. type is one of public_promise, time_use, access_rule, assignment, decision_status, responsibility, dependency, availability, service_window. quote must be the exact verbatim text from the document."
     - key: run-checks
       name: Run the consistency checks
       function: runChecks
@@ -477,7 +492,13 @@ modules:
           required: true
           description: |
             "The finding to look up, for example F-1"
+  scheduledTrigger:
+    - key: monitor-finding-sources
+      function: monitorFindingSources
+      interval: fiveMinute
   function:
+    - key: monitorFindingSources
+      handler: index.monitorFindingSources
     - key: messageLogger
       handler: index.messageLogger
     - key: fetchJiraIssue
