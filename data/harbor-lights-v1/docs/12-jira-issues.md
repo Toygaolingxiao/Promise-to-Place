@@ -28,6 +28,4 @@
 ## HL-104 — Name a key holder for the east entrance
 - Status: To Do
 - Assignee: (unassigned)
-- Description: "The east entrance key sits with the security team
-  leader on duty. Record the named person for festival day here so
-  volunteers can direct visitors."
+- Description: "The east entrance key sits with the security team leader on duty. Record the named person for festival day here so volunteers can direct visitors."
