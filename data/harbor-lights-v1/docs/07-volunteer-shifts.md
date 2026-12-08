@@ -16,7 +16,4 @@ Team lead: A. Sato. The Door Team checks tickets and wristbands once
 doors open; before doors, it prepares signage and queue barriers at
 both entrances.
 
-Volunteers directing visitors to the east entrance for step-free
-access should send them to the east entrance as described in the
-public programme. The volunteer guide does not cover entrance keys;
-key holding is a security-team responsibility (see document 06).
+Volunteers directing visitors to the east entrance for step-free access should send them to the east entrance as described in the public programme. The volunteer guide does not cover entrance keys; key holding is a security-team responsibility (see document 06).

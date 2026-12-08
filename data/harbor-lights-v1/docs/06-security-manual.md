@@ -15,11 +15,7 @@ manager confirms the handover has taken place.
 
 ## 2. Entrances
 
-The main entrance is staffed from 30 minutes before doors (security
-staff and the Info Desk Team; the Door Team joins at 12:45). The
-east entrance remains locked at all times except during scheduled
-deliveries. The key for the east entrance is held by the security
-team leader on duty.
+The main entrance is staffed from 30 minutes before doors (security staff and the Info Desk Team; the Door Team joins at 12:45). The east entrance remains locked at all times except during scheduled deliveries. The key for the east entrance is held by the security team leader on duty.
 
 ## 3. Outdoor areas
 

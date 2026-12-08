@@ -22,7 +22,4 @@ has finished. Public admission is a venue-team responsibility and starts only af
 
 ## Entrances
 
-Main entrance (plaza side) and east entrance (garden side). The
-east entrance is the venue's only step-free entrance. Entrance
-locking and staffing are defined in the security manual (06), not
-in this document.
+Main entrance (plaza side) and east entrance (garden side). The east entrance is the venue's only step-free entrance. Entrance locking and staffing are defined in the security manual (06), not in this document.
