@@ -2,15 +2,10 @@ import api, { route } from "@forge/api";
 import { kvs } from "@forge/kvs";
 
 // ---------------------------------------------------------------------------
-// M1 feasibility build.
-// Every action logs the exact payload it received (test data only), because
-// pinning down the real payload shape Forge hands to Rovo action functions
-// is itself one of the M1 questions.
+// Promise to Place Forge app.
+// Actions log their payload shape for operational debugging. Review logic
+// lives in ./core.js; this file owns Forge API calls and KVS state.
 // ---------------------------------------------------------------------------
-
-export function messageLogger(payload) {
-  console.log(`Logging message: ${payload.message}`);
-}
 
 function pickInput(payload, name) {
   if (payload == null) return undefined;
@@ -169,6 +164,9 @@ export async function createRemediationIssue(payload) {
     tokenRecord = await kvs.get(tokenKey);
     if (!tokenRecord) return { status: "error", detail: "Approval token not found for this run." };
     if (tokenRecord.used) return { status: "error", detail: "Approval token has already been used." };
+    if (tokenRecord.expiresAt && Date.parse(tokenRecord.expiresAt) < Date.now()) {
+      return { status: "error", detail: "Approval token has expired. Ask the user to approve the current finding again." };
+    }
     const cards = (await kvs.get(`${prefix}:run:${runId}:findings`)) || [];
     const card = cards.find((c) => c.findingId === findingId);
     if (!card) return { status: "error", detail: `Finding ${findingId} not found in run ${runId}.` };
@@ -239,7 +237,7 @@ export async function createRemediationIssue(payload) {
 // per site x Atlassian accountId (POC (b): the engine keeps its own
 // registry keys; no keyspace scans).
 // ---------------------------------------------------------------------------
-import { chunkText, buildClaim, runChecks as coreRunChecks, decodeEntities, applyUnknownGate, sha256Hex, findingContentHash, findingStillHolds } from "./core.js";
+import { chunkText, buildClaim, runChecks as coreRunChecks, decodeEntities, applyUnknownGate, sha256Hex, findingContentHash, findingStillHolds, buildReviewReport, normalizeEntity } from "./core.js";
 
 function ctxOf(payload) {
   const c = (payload && payload.context) || {};
@@ -363,7 +361,7 @@ export async function monitorFindingSources(payload) {
     checked += 1;
     errors += fetchErrors.length;
     const now = new Date().toISOString();
-    if (changedDocs.length > 0) {
+    if (changedDocs.length > 0 || fetchErrors.length > 0) {
       changed += 1;
       const stateKey = `${entry.prefix}:run:${entry.runId}:finding:${entry.findingId}:state`;
       const existing = await kvs.get(stateKey);
@@ -374,8 +372,10 @@ export async function monitorFindingSources(payload) {
           checkedAt: now,
           changedDocs,
           detail:
-            "A source document changed since the finding was registered. " +
-            "Run a fresh review over the current sources, then re-check this finding.",
+            changedDocs.length > 0
+              ? "A source document changed since the finding was registered. Run a fresh review over the current sources, then re-check this finding."
+              : "A source document could not be re-read. Run a fresh review over the current sources, then re-check this finding.",
+          fetchErrors,
         });
       }
       await kvs.set(monitorEntryKey(id), {
@@ -385,6 +385,7 @@ export async function monitorFindingSources(payload) {
         fetchErrors,
         lastCheckedAt: now,
       });
+      if (fetchErrors.length > 0 && changedDocs.length === 0) changed += 1;
     } else {
       await kvs.set(monitorEntryKey(id), {
         ...entry,
@@ -453,7 +454,7 @@ export async function startReviewRun(payload) {
   const run = {
     runId, label, accountId, cloudId,
     createdAt: new Date().toISOString(),
-    docIds: [], failures: [],
+    docIds: [], failures: [], rejectedClaims: [], duplicateClaims: 0,
   };
   await kvs.set(`${runPrefix(payload)}:run:${runId}`, run);
   return { status: "ok", runId, label };
@@ -462,6 +463,9 @@ export async function startReviewRun(payload) {
 async function storeDoc(payload, run, doc) {
   await kvs.set(`${runPrefix(payload)}:run:${run.runId}:doc:${doc.docId}`, doc);
   if (!run.docIds.includes(doc.docId)) run.docIds.push(doc.docId);
+  run.failures = (run.failures || []).filter(
+    (f) => !(f.kind === doc.kind && String(f.ref) === String(doc.ref))
+  );
   await kvs.set(`${runPrefix(payload)}:run:${run.runId}`, run);
   return {
     status: "ok",
@@ -490,6 +494,7 @@ async function ingestConfluencePageImpl(client, payload) {
   );
   if (!res.ok) {
     const detail = `Reading Confluence page ${pageId} failed with HTTP ${res.status}.`;
+    run.failures = (run.failures || []).filter((f) => !(f.kind === "page" && String(f.ref) === String(pageId)));
     run.failures.push({ kind: "page", ref: String(pageId), detail });
     await kvs.set(`${runPrefix(payload)}:run:${runId}`, run);
     return { status: "error", httpStatus: res.status, detail };
@@ -500,6 +505,7 @@ async function ingestConfluencePageImpl(client, payload) {
   return storeDoc(payload, run, {
     docId: `page-${page.id}`,
     kind: "page",
+    ref: String(page.id),
     title: page.title,
     version: docVersion || (page.version?.number ? `page v${page.version.number}` : null),
     docStatus: "current",
@@ -522,6 +528,7 @@ async function ingestJiraIssueImpl(client, payload) {
   const res = await client.requestJira(route`/rest/api/3/issue/${issueKey}`);
   if (!res.ok) {
     const detail = `Reading Jira issue ${issueKey} failed with HTTP ${res.status}.`;
+    run.failures = (run.failures || []).filter((f) => !(f.kind === "issue" && String(f.ref) === String(issueKey)));
     run.failures.push({ kind: "issue", ref: String(issueKey), detail });
     await kvs.set(`${runPrefix(payload)}:run:${runId}`, run);
     return { status: "error", httpStatus: res.status, detail };
@@ -538,6 +545,7 @@ async function ingestJiraIssueImpl(client, payload) {
   return storeDoc(payload, run, {
     docId: `issue-${issue.key}`,
     kind: "issue",
+    ref: issue.key,
     title: `${issue.key} — ${issue.fields?.summary ?? ""}`,
     version: null,
     docStatus: "current",
@@ -576,7 +584,22 @@ export async function submitClaims(payload) {
   const existing = (await kvs.get(claimsKey)) || [];
   const accepted = [];
   const rejected = [];
+  const duplicates = [];
+  const claimKey = (c) => [
+    c.docId || doc.docId,
+    c.type || "",
+    normalizeEntity(c.entity),
+    c.quote || "",
+    normalizeEntity(c.targetEntity),
+    normalizeEntity(c.serviceEntity),
+    [...(Array.isArray(c.dependsOn) ? c.dependsOn : c.dependsOn ? [c.dependsOn] : [])].map(normalizeEntity).sort().join(","),
+  ].join("|");
+  const seenClaims = new Set(existing.map(claimKey));
   for (const p of proposed) {
+    if (seenClaims.has(claimKey(p))) {
+      duplicates.push({ quote: (p.quote || "").slice(0, 80), reason: "duplicate_claim" });
+      continue;
+    }
     const claimId = p.claimId || `C-${existing.length + accepted.length + 1}`;
     const r = buildClaim(
       { docId: doc.docId, title: doc.title, version: doc.version, text: doc.text },
@@ -586,6 +609,7 @@ export async function submitClaims(payload) {
       rejected.push({ quote: (p.quote || "").slice(0, 80), reason: r.reason });
       continue;
     }
+    seenClaims.add(claimKey(r.claim));
     r.claim.docStatus = doc.docStatus || "current";
     existing.push(r.claim);
     accepted.push({
@@ -599,8 +623,11 @@ export async function submitClaims(payload) {
       quoteGate: r.claim.quoteGate,
     });
   }
+  run.rejectedClaims = [...(run.rejectedClaims || []), ...rejected.map((r) => ({ ...r, docId }))].slice(-50);
+  run.duplicateClaims = (run.duplicateClaims || 0) + duplicates.length;
+  await kvs.set(`${runPrefix(payload)}:run:${runId}`, run);
   await kvs.set(claimsKey, existing);
-  return { status: "ok", accepted, rejected, totalClaimsInRun: existing.length };
+  return { status: "ok", accepted, rejected, duplicates, totalClaimsInRun: existing.length };
 }
 
 function evidenceCards(claims, findings) {
@@ -636,21 +663,40 @@ export async function runChecks(payload) {
   }
   const gated = applyUnknownGate(coreRunChecks(claims), claims);
   const cards = evidenceCards(claims, gated.findings);
+  const documentsWithNoClaims = docs.filter((d) => d.claims === 0);
+  const coverageReasons = [];
+  if ((run.failures || []).length) coverageReasons.push("failed_document_reads");
+  if (gated.gateFired) coverageReasons.push("unknown_share_above_threshold");
+  if (documentsWithNoClaims.length) coverageReasons.push("documents_with_no_accepted_claims");
   const coverageBlock = {
     documents: docs,
+    totalDocumentsAttempted: docs.length + (run.failures || []).length,
+    ingestedDocuments: docs.length,
+    failedDocuments: (run.failures || []).length,
+    documentsWithNoClaims,
+    rejectedClaims: (run.rejectedClaims || []).length,
+    duplicateClaims: run.duplicateClaims || 0,
     totalClaims: gated.totalClaims,
     unknownClaims: gated.unknownClaims,
     unknownShare: Math.round(gated.unknownShare * 1000) / 1000,
     unknownGateFired: gated.gateFired,
+    coverageReasons,
   };
+  const coverageStatus = coverageReasons.length ? "incomplete" : "complete";
   await kvs.set(`${prefix}:run:${runId}:findings`, cards);
   await kvs.set(`${prefix}:run:${runId}:coverage`, coverageBlock);
   return {
     status: "ok",
-    coverageStatus: run.failures.length > 0 || gated.gateFired ? "incomplete" : "complete",
-    failures: run.failures,
+    coverageStatus,
+    failures: run.failures || [],
     coverage: coverageBlock,
     findings: cards,
+    reportMarkdown: buildReviewReport({
+      coverageStatus,
+      coverage: coverageBlock,
+      failures: run.failures || [],
+      findings: cards,
+    }),
   };
 }
 
@@ -662,14 +708,26 @@ export async function getRunFindings(payload) {
   const cards = (await kvs.get(`${prefix}:run:${runId}:findings`)) || [];
   const claims = (await kvs.get(`${prefix}:run:${runId}:claims`)) || [];
   const storedCoverage = await kvs.get(`${prefix}:run:${runId}:coverage`);
+  const coverageStatus =
+    (run.failures || []).length > 0 ||
+    storedCoverage?.unknownGateFired ||
+    (storedCoverage?.documentsWithNoClaims || []).length > 0
+      ? "incomplete"
+      : "complete";
   return {
     status: "ok",
-    coverageStatus: run.failures.length > 0 || storedCoverage?.unknownGateFired ? "incomplete" : "complete",
-    failures: run.failures,
+    coverageStatus,
+    failures: run.failures || [],
     totalClaims: claims.length,
     coverage: storedCoverage || null,
     documents: run.docIds,
     findings: cards,
+    reportMarkdown: buildReviewReport({
+      coverageStatus,
+      coverage: storedCoverage || { documents: [], totalClaims: claims.length },
+      failures: run.failures || [],
+      findings: cards,
+    }),
   };
 }
 
@@ -692,12 +750,15 @@ export async function issueApprovalToken(payload) {
   const card = cards.find((c) => c.findingId === findingId);
   if (!card) return { status: "error", detail: `Finding ${findingId} not found in run ${runId}. Run the checks first.` };
   const contentHash = findingContentHash(card);
-  const token = `at${Date.now().toString(36)}${Math.floor(Math.random() * 36 ** 8).toString(36)}${Math.floor(Math.random() * 36 ** 8).toString(36)}`;
+  const token = globalThis.crypto?.randomUUID
+    ? `at-${globalThis.crypto.randomUUID()}`
+    : `at${Date.now().toString(36)}${Math.floor(Math.random() * 36 ** 8).toString(36)}${Math.floor(Math.random() * 36 ** 8).toString(36)}`;
+  const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
   await kvs.set(`${prefix}:run:${runId}:token:${token}`, {
-    runId, findingId, contentHash, used: false, createdAt: new Date().toISOString(),
+    runId, findingId, contentHash, used: false, createdAt: new Date().toISOString(), expiresAt,
   });
   return {
-    status: "ok", approvalToken: token, runId, findingId, contentHash,
+    status: "ok", approvalToken: token, runId, findingId, contentHash, expiresAt,
     finding: { type: card.type, entity: card.entity, overlap: card.overlap, evidenceCount: (card.evidence || []).length },
     detail: "One-time token bound to this finding's current content. If the finding changes, the token stops working.",
   };
@@ -716,7 +777,27 @@ export async function recheckFinding(payload) {
   const cards = (await kvs.get(`${prefix}:run:${runId}:findings`)) || [];
   const card = cards.find((c) => c.findingId === findingId);
   if (!card) return { status: "error", detail: `Finding ${findingId} not found in run ${runId}.` };
-  const freshCards = (await kvs.get(`${prefix}:run:${recheckRunId}:findings`)) || [];
+  const freshCards = await kvs.get(`${prefix}:run:${recheckRunId}:findings`);
+  const freshCoverage = await kvs.get(`${prefix}:run:${recheckRunId}:coverage`);
+  const missingDocs = (run.docIds || []).filter((docId) => !(recheckRun.docIds || []).includes(docId));
+  const recheckProblems = [];
+  if (!Array.isArray(freshCards) || !freshCoverage) recheckProblems.push("the fresh review has not run its checks");
+  if ((recheckRun.failures || []).length) recheckProblems.push("the fresh review has failed document reads");
+  if (freshCoverage?.unknownGateFired) recheckProblems.push("the fresh review exceeded the unknown-share threshold");
+  if ((freshCoverage?.documentsWithNoClaims || []).length) recheckProblems.push("the fresh review extracted no accepted claims from at least one document");
+  if (missingDocs.length) recheckProblems.push(`the fresh review does not cover the original documents: ${missingDocs.join(", ")}`);
+  if (recheckProblems.length) {
+    const state = {
+      findingId,
+      state: "needs_recheck",
+      checkedAt: new Date().toISOString(),
+      recheckRunId,
+      detail: `This re-check cannot close the finding because ${recheckProblems.join("; ")}.`,
+    };
+    await kvs.set(`${prefix}:run:${runId}:finding:${findingId}:state`, state);
+    await updateMonitoredFinding(payload, runId, findingId, { state: "needs_recheck" });
+    return { status: "error", ...state };
+  }
   const holds = findingStillHolds(freshCards, card);
   const state = {
     findingId,

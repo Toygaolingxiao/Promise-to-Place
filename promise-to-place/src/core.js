@@ -74,23 +74,41 @@ function fmtTime(min) {
   const m = min % 60;
   return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
 }
-const TIME_RE = /\b([01]?\d|2[0-3]):[0-5]\d\b/g;
+// Times may be written 13:00, 1:00 PM or 1pm. Meridiem forms are converted
+// here, from the quote text; a bare 1:00 remains 01:00 and is never guessed
+// into the afternoon.
+const TIME_RE = /\b(1[0-2]|0?[1-9])(?::([0-5]\d))?\s*([ap])\.?m\.?\b|\b([01]?\d|2[0-3]):([0-5]\d)\b/gi;
+
+function findTimes(quote) {
+  const out = [];
+  for (const m of String(quote || "").matchAll(TIME_RE)) {
+    let minutes;
+    if (m[3]) {
+      let hour = Number(m[1]) % 12;
+      if (m[3].toLowerCase() === "p") hour += 12;
+      minutes = hour * 60 + Number(m[2] || 0);
+    } else {
+      minutes = Number(m[4]) * 60 + Number(m[5]);
+    }
+    if (!out.some((t) => t.minutes === minutes)) out.push({ minutes, text: m[0] });
+  }
+  return out;
+}
 
 function parseTimes(quote) {
-  const hits = [...quote.matchAll(TIME_RE)].map((m) => m[0]);
-  const uniq = [...new Set(hits)];
-  if (uniq.length === 0) return { kind: "none" };
-  if (uniq.length === 1) return { kind: "point", at: toMinutes(uniq[0]), atText: uniq[0] };
+  const hits = findTimes(quote);
+  if (hits.length === 0) return { kind: "none" };
+  if (hits.length === 1) return { kind: "point", at: hits[0].minutes, atText: hits[0].text };
   // Interval: first two distinct times, in textual order.
-  const a = toMinutes(uniq[0]);
-  const b = toMinutes(uniq[1]);
+  const a = hits[0].minutes;
+  const b = hits[1].minutes;
   return { kind: "interval", start: Math.min(a, b), end: Math.max(a, b), startText: fmtTime(Math.min(a, b)), endText: fmtTime(Math.max(a, b)) };
 }
 
 const AUDIENCE_LEXICON = [
-  { re: /restricted to [^.]*staff only|staff only|production staff only/i, value: "staff_only" },
-  { re: /closed to the public/i, value: "not_public" },
-  { re: /opens to the public|open to the public|to the public|public admission/i, value: "public" },
+  { re: /restricted to [^.]*\b(?:staff|personnel|crew)\b|\b(?:staff|employees|crew|authorized personnel|authorised personnel) only\b/i, value: "staff_only" },
+  { re: /closed to (?:the )?(?:public|attendees|guests)|not open to (?:the )?(?:public|attendees|guests)|no (?:public )?(?:access|admission)\b/i, value: "not_public" },
+  { re: /opens? to (?:the )?(?:public|attendees|guests|ticket holders)|doors open|public admission|admission (?:begins|starts)|attendees may enter/i, value: "public" },
 ];
 function parseAudience(quote) {
   for (const rule of AUDIENCE_LEXICON) {
@@ -101,13 +119,33 @@ function parseAudience(quote) {
 
 // Access-rule polarity: "must not ... until ..." => prohibited_until, with
 // condition references extracted lexically (which activity / handover).
+const ACTIVITY_LEXICON = [
+  ["sound check", /sound ?check/i],
+  ["rehearsal", /rehearsal/i],
+  ["setup", /set ?up|setup|installation/i],
+  ["cleaning", /cleaning/i],
+  ["maintenance", /maintenance/i],
+  ["inspection", /inspection/i],
+  ["training", /training/i],
+  ["handover", /hand(?:ed)? over|handed[^.]{0,40}\bover\b|handover/i],
+  ["private hire", /private (?:hire|event|booking)/i],
+  ["filming", /filming|recording/i],
+];
+function parseActivities(quote) {
+  return ACTIVITY_LEXICON.filter(([, re]) => re.test(quote || "")).map(([name]) => name);
+}
+
 function parseAccessRule(quote) {
-  const prohibitedUntil = /must not|not be opened|no public admission|remains locked/i.test(quote) && /until|before/i.test(quote);
+  const prohibitedUntil =
+    /must not|shall not|may not|not be opened|cannot be opened|do not (?:open|admit)|no (?:public )?(?:admission|access)|remains (?:locked|closed)/i.test(quote) &&
+    /until|before|only after/i.test(quote);
   const startsOnlyAfter = /starts only after|only after/i.test(quote);
+  const activities = parseActivities(quote);
   return {
     polarity: prohibitedUntil ? "prohibited_until" : startsOnlyAfter ? "starts_only_after" : "other",
-    mentionsSoundCheck: /sound check/i.test(quote),
-    mentionsHandover: /hand(ed)? over|handed[^.]{0,40}\bover\b|handover/i.test(quote),
+    activities,
+    mentionsSoundCheck: activities.includes("sound check"),
+    mentionsHandover: activities.includes("handover"),
     mentionsLocked: /locked/i.test(quote),
   };
 }
@@ -140,8 +178,8 @@ function parseDurationMinutes(quote) {
 function firstTimeAfter(quote, pattern) {
   const m = String(quote || "").match(pattern);
   if (!m) return null;
-  const time = m[0].match(/\b([01]?\d|2[0-3]):[0-5]\d\b/);
-  return time ? toMinutes(time[0]) : null;
+  const times = findTimes(m[0]);
+  return times.length ? times[times.length - 1].minutes : null;
 }
 
 // Semantic features are parsed from the verified quote, not accepted from
@@ -154,11 +192,11 @@ function parseClaimSemantics(type, quote) {
   const times = parseTimes(q);
   const setupDeadline = firstTimeAfter(
     q,
-    /(?:set up|setup|tested|ready|installed)[^.]{0,120}?\bbefore\s+(?:[01]?\d|2[0-3]):[0-5]\d\b/i
+    /(?:set up|setup|tested|ready|installed)[^.]{0,120}?\b(?:before|by)\s+(?:(?:1[0-2]|0?[1-9])(?::[0-5]\d)?\s*[ap]\.?m\.?|(?:[01]?\d|2[0-3]):[0-5]\d)\b/i
   );
   const decisionDeadline = firstTimeAfter(
     q,
-    /(?:decides|decision|switching|switch)[^.]{0,120}?\bby\s+(?:[01]?\d|2[0-3]):[0-5]\d\b/i
+    /(?:decides|decision|switching|switch)[^.]{0,120}?\bby\s+(?:(?:1[0-2]|0?[1-9])(?::[0-5]\d)?\s*[ap]\.?m\.?|(?:[01]?\d|2[0-3]):[0-5]\d)\b/i
   );
   const noOutsideCoverage =
     /outside those hours|outside (?:the|contracted|service) hours/i.test(q) &&
@@ -169,12 +207,12 @@ function parseClaimSemantics(type, quote) {
       /\b(?:technician|engineer|supplier)\b[^.]{0,80}\b(?:booked|arranged|scheduled|contracted)\b[^.]{0,80}\b(?:set up|setup|attend|install|test)\b/i.test(q)) &&
     !/\bassume[sd]?\b/i.test(q);
   return {
-    booked: /\bbooked\b|\breserved\b|\bunavailable\b|\bnot available\b/i.test(q),
+    booked: /\bbooked\b|\breserved\b|\boccupied\b|\bin use\b|\bunavailable\b|\bnot available\b|closed for (?:a )?private/i.test(q),
     available:
       !/\bnot available\b|\bunavailable\b/i.test(q) &&
-      /\bavailable\b|\bfree\b|\bopen for\b/i.test(q),
+      /\bavailable\b|\bfree\b|\bvacant\b|\bopen for (?:booking|hire)\b/i.test(q),
     scheduledStart:
-      /\bscheduled to start\b|\bstarts?\b[^.]{0,80}\b(?:in|at)\b/i.test(q) && times.kind !== "none",
+      /\bscheduled to start\b|\b(?:starts?|begins?)\b[^.]{0,80}\b(?:in|at)\b|\bdoors open\b|\badmission (?:begins|starts)\b/i.test(q) && times.kind !== "none",
     setupRequired: /\bset up\b|\bsetup\b|\binstalled\b|\btested\b/i.test(q),
     setupDeadline,
     decisionDeadline,
@@ -297,7 +335,7 @@ function applyUnknownGate(findings, claims) {
 }
 
 function entityKeyOf(c) {
-  return c.entityKey || normalizeEntity(c.entity);
+  return normalizeEntity(c.entity) || c.entityKey || "";
 }
 function claimSemantics(c) {
   return c.semantics || parseClaimSemantics(c.type, c.quote);
@@ -330,18 +368,28 @@ function checkAudienceOverlaps(usable) {
   const rules = usable.filter((c) => c.type === "access_rule" && c.rule && c.rule.polarity === "prohibited_until");
   for (const pub of publics) {
     for (const staff of staffOnly) {
-      if (pub.entity !== staff.entity) continue;
+      if (entityKeyOf(pub) !== entityKeyOf(staff)) continue;
       const ov = overlapOf(pub.times, staff.times);
       if (!ov) continue;
       const supporting = rules.filter(
-        (r) => r.entity === pub.entity || r.quote.includes(pub.entity)
+        (r) => entityKeyOf(r) === entityKeyOf(pub) || normalizeEntity(r.quote).includes(entityKeyOf(pub))
       );
-      const ruleForActivity = supporting.find((r) => r.rule.mentionsSoundCheck);
+      const staffActivities = parseActivities(staff.quote);
+      const ruleForActivity = supporting.find((r) =>
+        (r.rule.activities || []).some((a) => staffActivities.includes(a))
+      );
       const base = {
         kind: "audience_overlap",
         entity: pub.entity,
         overlap: `${fmtTime(ov[0])}–${fmtTime(ov[1])}`,
         evidence: [pub.claimId, staff.claimId],
+        detail:
+          `Public admission overlaps a staff-only use of ${pub.entity} ` +
+          `from ${fmtTime(ov[0])} to ${fmtTime(ov[1])}.`,
+        windows: {
+          public: pub.times.kind === "point" ? fmtTime(pub.times.at) : intervalText(pub.times),
+          staffOnly: intervalText(staff.times),
+        },
       };
       if (ruleForActivity) {
         findings.push({
@@ -360,7 +408,7 @@ function checkAudienceOverlaps(usable) {
   // strengthen the one finding instead of spawning duplicates.
   const merged = new Map();
   for (const f of findings) {
-    const key = `${f.entity}|${f.overlap}`;
+    const key = `${normalizeEntity(f.entity)}|${f.overlap}`;
     if (!merged.has(key)) {
       merged.set(key, { ...f, evidence: [...f.evidence] });
     } else {
@@ -551,12 +599,25 @@ function runChecks(claims) {
     ...checkDependencyGaps(usable),
   ];
   const seen = new Set();
-  return findings.filter((f) => {
+  const deduped = findings.filter((f) => {
     const key = `${f.kind || f.type}|${f.type}|${normalizeEntity(f.entity)}|${f.overlap}|${[...f.evidence].sort().join(",")}`;
     if (seen.has(key)) return false;
     seen.add(key);
     return true;
   });
+  const priority = {
+    confirmed_conflict: 0,
+    evidence_gap: 1,
+    unconfirmed_overlap: 2,
+    overlap_needs_rule: 3,
+    needs_human_judgement: 4,
+  };
+  return deduped.sort((a, b) =>
+    (priority[a.type] ?? 9) - (priority[b.type] ?? 9) ||
+    normalizeEntity(a.entity).localeCompare(normalizeEntity(b.entity)) ||
+    String(a.overlap).localeCompare(String(b.overlap)) ||
+    String(a.kind || "").localeCompare(String(b.kind || ""))
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -635,10 +696,77 @@ const CONTRADICTION_TYPES = [
   "evidence_gap",
   "needs_human_judgement",
 ];
+function parseWindowText(text) {
+  const times = findTimes(text || "");
+  if (/^before\b/i.test(text || "") && times.length) return { start: 0, end: times[0].minutes };
+  if (times.length >= 2) return { start: Math.min(times[0].minutes, times[1].minutes), end: Math.max(times[0].minutes, times[1].minutes) };
+  if (times.length === 1) return { start: times[0].minutes, end: times[0].minutes + 1 };
+  return null;
+}
 function findingStillHolds(freshCards, card) {
-  return (freshCards || []).some(
-    (f) => f.entity === card.entity && f.overlap === card.overlap && CONTRADICTION_TYPES.includes(f.type)
-  );
+  const originalWindow = parseWindowText(card.overlap);
+  return (freshCards || []).some((f) => {
+    if (!CONTRADICTION_TYPES.includes(f.type)) return false;
+    if (normalizeEntity(f.entity) !== normalizeEntity(card.entity)) return false;
+    if (card.kind && f.kind && card.kind !== f.kind) return false;
+    const freshWindow = parseWindowText(f.overlap);
+    if (!originalWindow || !freshWindow) return f.overlap === card.overlap;
+    return freshWindow.start < originalWindow.end && originalWindow.start < freshWindow.end;
+  });
 }
 
-export { chunkText, verifyQuote, parseTimes, parseAudience, parseAccessRule, parseClaimSemantics, parseDurationMinutes, normalizeEntity, buildClaim, runChecks, fmtTime, decodeEntities, isUnknownClaim, applyUnknownGate, UNKNOWN_THRESHOLD, sha256Hex, findingContentHash, findingStillHolds };
+// Server-rendered review report. The agent presents this text instead of
+// paraphrasing the result, so coverage and finding labels cannot drift in
+// prose (the G1 narrative-error lesson).
+const FINDING_LABELS = {
+  confirmed_conflict: "Confirmed conflict",
+  evidence_gap: "Evidence gap",
+  unconfirmed_overlap: "Unconfirmed overlap",
+  overlap_needs_rule: "Overlap needing a rule",
+  needs_human_judgement: "Needs human judgement",
+};
+function buildReviewReport({ coverageStatus, coverage, failures, findings }) {
+  const cov = coverage || {};
+  const docs = cov.documents || [];
+  const attempted = cov.totalDocumentsAttempted ?? docs.length + (failures || []).length;
+  const ingested = cov.ingestedDocuments ?? docs.length;
+  const lines = [
+    `## Consistency review — ${coverageStatus === "complete" ? "COMPLETE" : "INCOMPLETE"}`,
+    "",
+    `Coverage: ${ingested}/${attempted} documents read; ${cov.totalClaims ?? 0} accepted claims; ` +
+      `${cov.unknownClaims ?? 0} unknown (${Math.round((cov.unknownShare || 0) * 100)}%).`,
+  ];
+  if ((cov.documentsWithNoClaims || []).length) {
+    lines.push(`No accepted claims were extracted from: ${cov.documentsWithNoClaims.map((d) => d.title || d.docId).join("; ")}.`);
+  }
+  if ((failures || []).length) {
+    lines.push(`Failed reads: ${failures.map((f) => f.detail || `${f.kind} ${f.ref}`).join("; ")}`);
+  }
+  if (cov.unknownGateFired) {
+    lines.push("The unknown-share gate fired, so confirmed conflicts are downgraded to unconfirmed overlaps.");
+  }
+  lines.push("");
+  if (!(findings || []).length) {
+    lines.push(
+      coverageStatus === "complete"
+        ? "No contradiction of the kinds this engine checks was found in the named documents. This is not a statement that the plan is safe or correct."
+        : "No finding is reported, but this review is incomplete. Do not treat it as evidence that no conflict exists."
+    );
+    return lines.join("\n");
+  }
+  for (const f of findings) {
+    lines.push(`### ${f.findingId} — ${FINDING_LABELS[f.type] || f.type}: ${f.entity} (${f.overlap})`);
+    if (f.detail) lines.push(f.detail);
+    if ((f.missing || []).length) lines.push(`Missing evidence: ${f.missing.join("; ")}.`);
+    lines.push("Evidence:");
+    for (const e of f.evidence || []) {
+      lines.push(`- ${e.docTitle}${e.docVersion ? ` (${e.docVersion})` : ""}`);
+      lines.push(`  > ${String(e.quote || "").replace(/\s+/g, " ").trim()}`);
+    }
+    lines.push("Human decision needed: choose which source changes, or record why this is acceptable. The agent does not choose the fix.");
+    lines.push("");
+  }
+  return lines.join("\n").trim();
+}
+
+export { chunkText, verifyQuote, parseTimes, parseAudience, parseAccessRule, parseActivities, parseClaimSemantics, parseDurationMinutes, normalizeEntity, buildClaim, runChecks, fmtTime, decodeEntities, isUnknownClaim, applyUnknownGate, UNKNOWN_THRESHOLD, sha256Hex, findingContentHash, findingStillHolds, buildReviewReport };

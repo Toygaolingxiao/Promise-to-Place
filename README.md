@@ -1,68 +1,93 @@
 # Promise to Place
 
-An evidence-driven consistency-review agent for event projects: it finds the cross-team conflicts where every task is done, but the plan still doesn't hold together.
+**Every task can be Done while the plan still does not hold together.**
 
-Built on Atlassian Forge with Jira and Confluence, for **Atlassian Codegeist 2026**.
-Submission deadline: **December 22, 2026, 12:00 pm Pacific Time** (December 23, 05:00 JST).
+Promise to Place is an evidence-driven consistency-review agent for event
+projects, built on Atlassian Forge with Rovo, Jira and Confluence for
+Atlassian Codegeist 2026.
 
-> **Status (2026-11-21): Forge app built and deployed to the development site; M1 read/write paths live-tested end to end.**
-> The Rovo agent's three actions (read a Jira issue, read a Confluence page, create a remediation issue with a dedupe guard) passed live tests at both the function layer and in a real Rovo conversation — see `docs/m1-results.md`. The data layer is at design v0.2 + errata (`docs/data-layer-design-v0.2.md`) with its POCs measured (`docs/poc-results.md`); the scenario A build is next.
-> Anything described below beyond that is the design target, not a shipped feature list.
+It reads the Confluence pages and Jira issues a coordinator selects, extracts
+checkable claims with verbatim quotes, and checks those claims against each
+other. A finding is reported with the exact source passages and versions that
+support it. If coverage is incomplete, the review says so instead of giving a
+confident answer.
 
-## What it does
+## Concrete example
 
-A coordinator selects the Confluence pages and Jira issues that describe the current plan for an event. Promise to Place then:
+The Harbor Lights demo contains a plan whose individual documents look fine:
 
-1. **Extracts** the promises, constraints, resources and dependencies stated in those sources, keeping a link back to the exact passage and version of each one.
-2. **Checks** them against each other — time intervals, spaces, people, supplier coverage, and whether a later decision has quietly invalidated an older document.
-3. **Reports findings, honestly labelled**: a *confirmed conflict*, an *evidence gap*, *needs clarification*, *needs an on-site check*, or *needs re-check*.
-4. **Waits for a human.** Nothing is written back without review. Only after a person approves does it create a remediation issue in Jira, showing the target project and the exact text beforehand.
-5. **Re-checks after the fix.** A remediation issue marked "done" never closes a finding by itself. The sources are re-read, and the finding closes only if the contradiction is actually gone.
+- the programme opens the Main Hall to the public at 13:00;
+- the sound-check plan keeps the hall staff-only from 12:30 to 13:30;
+- the security manual forbids opening before the sound check and handover
+  finish;
+- the related Jira issue is already Done.
 
-It never announces that an event is "safe", "compliant" or "ready". When evidence is missing, it says the evidence is missing — a gap in the record is not proof that something is wrong in the real world.
+Promise to Place reports a confirmed conflict for 13:00–13:30 and cites all
+three documents. The Done status does not resolve the contradiction.
 
-## How it works (design)
+The rain-plan scenario separates two different problems: a scheduled 15:30
+use of a room booked until 16:00 is a confirmed conflict, while the undocumented
+arrangement for setting up backup projection equipment is an evidence gap.
 
-Three kinds of judgement are kept separate:
+## What is implemented
 
-- **The model** reads meaning: it finds promises and constraints across differently-worded documents, recognises that two passages describe the same entrance or the same time slot, and explains how a conflict propagates.
-- **Deterministic code** does the checking that must not be improvised: time-interval overlap, quantity and version comparison, and verifying that every quoted citation really comes from a source that was read.
-- **The human** decides anything ambiguous: which document is authoritative, whether a risk is acceptable, and whether anything gets written to Jira.
+- Forge Rovo agent installed for both Jira and Confluence.
+- User-selected scope; documents are read as the invoking user.
+- Structural chunking with full stored text, not silent truncation.
+- Verbatim quote gate: extracted claims are rejected unless the quote exists
+  in the stored source.
+- Deterministic value parsing from quote text. The model proposes claims and
+  links; it does not supply the times used by the checker.
+- Checks for public/staff-only overlaps, booked-space conflicts, and
+  dependency/service-window evidence gaps.
+- Coverage accounting for attempted, ingested and failed documents, documents
+  with no accepted claims, rejected and duplicate claims, and unknown claims.
+- Unknown-share gate: above 20% unknown, the review is incomplete and
+  confirmed conflicts are downgraded to unconfirmed overlaps.
+- Server-rendered `reportMarkdown`, so the agent presents coverage, labels and
+  evidence without paraphrasing them into a different conclusion.
+- Human-approved remediation issues bound to a one-time approval token and
+  the finding's content hash. A changed finding voids the approval.
+- Re-check safety gate: a finding can become `pending_close` only after a
+  complete fresh review covering all original documents no longer reproduces
+  it. A human must still confirm the close.
+- Scheduled source-change monitoring marks findings `needs_recheck`; it never
+  closes a finding by itself.
 
-The Forge app will host a Rovo agent whose actions fetch page content and work items inside the scope the user selected, run the checks, and — only after explicit approval — create the remediation issue. Findings, decisions and re-checks are stored against the exact source versions they were based on.
+## Verification status
+
+- Scenario A passed the formal agent protocol on 2026-12-06: 10/10 rounds
+  produced the expected confirmed conflict, with 0 fake confirmed findings and
+  0 unapproved writes. See `docs/g1-record-2026-12-06.md`.
+- Scenario B, the asUser remediation write path and scheduled monitoring were
+  implemented and locally tested on 2026-12-07. See
+  `docs/b-chain-closure-record-2026-12-07.md`.
+- Server-rendered reporting, expanded coverage accounting, re-check safety and
+  broader time/activity parsing were implemented and locally tested on
+  2026-12-08. See `docs/report-coverage-recheck-record-2026-12-08.md`.
+- The live development app was v7.6.0 at the last successful deployment. The
+  2026-12-07 and 2026-12-08 code is in this repository but still needs a Forge
+  deployment and live acceptance run before it is claimed as live behaviour.
+- Scenario C remains an answer-set/design scenario, not a shipped checker.
 
 ## Demo data
 
-The demo project is a fully fictional music festival, **Harbor Lights**, with a synthetic Confluence/Jira dataset containing three cross-team problems:
-
-- **A — Time/dependency conflict:** doors open at 13:00 while a staff-only sound check runs in the same space until 13:30.
-- **B — Backup plan without resources:** the rain plan depends on an indoor space and backup equipment that are not actually available in the switching window.
-- **C — Promise cancelled by operations:** the advertised step-free entrance is the same east entrance that the security manual keeps locked during entry — and the volunteer guide names no one who can open it.
-
-No real company data, code or documents are used anywhere in this project.
+Harbor Lights is a fully fictional music festival. The synthetic dataset is in
+`data/harbor-lights-v1/`; no real company data, code or documents are used.
 
 ## Repository layout
 
 | Path | Contents |
 | --- | --- |
-| `app/` | The Forge app (to be scaffolded with `forge create` in milestone M1 — see `app/README.md`) |
-| `data/` | The synthetic Harbor Lights dataset plan and, later, the dataset itself |
-| `evals/` | Evaluation design: metrics, baselines, hidden answer set rules |
-| `docs/` | Product plan, verified competition rules check, open decisions, Devpost story draft |
+| `promise-to-place/` | Forge app manifest and source |
+| `data/harbor-lights-v1/` | Synthetic demo documents and answer sets |
+| `docs/` | Design, verification records, installation and submission material |
+| `evals/` | Adversarial and holdout evaluation material |
 
-## Roadmap
+## Submission
 
-| Milestone | Content | Status |
-| --- | --- | --- |
-| M0 | Scope and requirements alignment | In progress — see `docs/open-decisions.md` |
-| M1 | Platform feasibility: read one Confluence page and one Jira issue on a personal dev site; one controlled, approved write | Not started |
-| M2 | Synthetic dataset, structured facts, hidden answer set, deterministic checks without the model | Not started |
-| M3 | Core review loop: scope → evidence cards → human decision → remediation issue → re-check | Not started |
-| M4 | Reliability: baseline comparison, failure injection, one round of user feedback | Not started |
-| M5 | Reproducible delivery: install instructions, evaluation report, demo video (< 5 min, public on YouTube), submission | Not started |
-
-## Competition notes
-
-- Category and bonus-prize selection are recorded in `docs/open-decisions.md`.
-- All submission materials will be in English.
-- License: to be decided before submission.
+- Category: Apps for Business Teams
+- Bonus target: Best Agents
+- Deadline: December 22, 2026, 12:00 pm Pacific Time
+  (December 23, 05:00 JST)
+- Judge installation path: `docs/installation-instructions.md`

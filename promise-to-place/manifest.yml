@@ -117,13 +117,13 @@ modules:
         claims to the user.
 
 
-        5. Call run-checks and present every finding as an evidence card:
-        the finding type, the entity, the overlap or deadline window, the
-        detail and missing items when the card provides them, and each
-        evidence quote with the title of the document it came from. Keep
-        confirmed conflicts, evidence gaps and needs-human-judgement
-        findings separate; never merge them into one finding or upgrade a
-        gap into a conflict.
+        5. Call run-checks. Present its reportMarkdown exactly as returned
+        before adding any commentary of your own. The report is the
+        server-rendered evidence card set: coverage first, then each
+        finding with its type, entity, window, detail, missing items and
+        verbatim evidence. Keep confirmed conflicts, evidence gaps and
+        needs-human-judgement findings separate; never merge them into one
+        finding or upgrade a gap into a conflict.
 
 
         6. A finding reports a documented contradiction. Never declare the
@@ -133,7 +133,8 @@ modules:
 
 
         7. If run-checks returns coverageStatus "incomplete", state clearly
-        that the review is INCOMPLETE and name the documents that failed.
+        that the review is INCOMPLETE and name the coverage reasons: failed
+        documents, documents with no accepted claims, or the unknown gate.
         If the coverage block reports unknownGateFired true, the review is
         incomplete because too many extracted items could not be classified
         from their quotes (unknownShare above 0.20): say that, report the
@@ -156,8 +157,9 @@ modules:
         create-remediation-issue with the same runId, the findingId and the
         approvalToken. If the token is refused because the finding changed,
         show the current finding and ask again — never retry around it.
-        After the sources have been edited, run a fresh review over the
-        same documents and call recheck-finding with the original runId,
+        After the sources have been edited, run a fresh review over ALL
+        the same documents, call run-checks on it, and only then call
+        recheck-finding with the original runId,
         the findingId and the fresh runId. If get-finding-state reports
         needs_recheck, a source changed since the finding was registered:
         run that fresh review and re-check before saying anything about
@@ -166,12 +168,10 @@ modules:
         the finding; only on their explicit yes call confirm-close-finding.
 
       conversationStarters:
-        - Log a message to Forge logs
-        - Read Jira issue PTP-1
-        - Create a remediation issue in PTP
-        - Run a consistency review
+        - Run a consistency review of these Confluence pages and Jira issues
+        - Check whether this event plan contradicts itself
+        - Re-check a finding after the source documents changed
       actions:
-        - hello-world-logger
         - fetch-jira-issue
         - fetch-confluence-page
         - create-remediation-issue
@@ -187,20 +187,6 @@ modules:
         - confirm-close-finding
         - get-finding-state
   action:
-    - key: hello-world-logger
-      name: Log a message
-      function: messageLogger
-      actionVerb: GET
-      description: >
-        When a user asks to log a message, this action logs the message to the
-        Forge logs.
-      inputs:
-        message:
-          title: Message
-          type: string
-          required: true
-          description: |
-            "The message that the user has requested be logged to Forge logs"
     - key: fetch-jira-issue
       name: Fetch a Jira issue
       function: fetchJiraIssue
@@ -381,8 +367,8 @@ modules:
       actionVerb: CREATE
       description: >
         Runs the deterministic cross-checks over all claims stored in the
-        run and returns findings as evidence cards, plus the coverage of
-        the review (documents, claim counts, and whether it is complete).
+        run and returns evidence cards, coverage, and a server-rendered
+        reportMarkdown that must be presented exactly as returned.
       inputs:
         runId:
           title: Run ID
@@ -395,7 +381,7 @@ modules:
       function: getRunFindings
       actionVerb: GET
       description: >
-        Returns the stored findings and coverage of a review run.
+        Returns stored findings, coverage, and the server-rendered report.
       inputs:
         runId:
           title: Run ID
@@ -429,9 +415,9 @@ modules:
       function: recheckFinding
       actionVerb: CREATE
       description: >
-        Compares a finding with a fresh review run over the current
-        sources. If the contradiction is no longer reproduced, the
-        finding becomes pending_close; a human must still confirm.
+        Compares a finding with a complete fresh review covering all the
+        original documents. If the contradiction is gone, the finding
+        becomes pending_close; a human must still confirm.
       inputs:
         runId:
           title: Original run ID
@@ -499,8 +485,6 @@ modules:
   function:
     - key: monitorFindingSources
       handler: index.monitorFindingSources
-    - key: messageLogger
-      handler: index.messageLogger
     - key: fetchJiraIssue
       handler: index.fetchJiraIssue
     - key: fetchConfluencePage
