@@ -19,10 +19,7 @@ seat. The hall has step-free access (see Entrances).
 
 ## Entrances
 
-The main entrance is on the plaza side of the Main Hall. The east
-entrance provides a step-free route into the Main Hall and is open
-throughout the festival. Volunteers at both entrances can help with
-directions.
+The main entrance is on the plaza side of the Main Hall. The east entrance provides a step-free route into the Main Hall and is open throughout the festival. Volunteers at both entrances can help with directions.
 
 ## Facilities
 
