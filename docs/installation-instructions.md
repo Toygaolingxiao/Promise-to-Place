@@ -61,16 +61,19 @@ The dataset ships in this repository under `data/harbor-lights-v1/`
 site:
 
 1. Install the app into Jira and Confluence (step 1).
-2. In Confluence, create the 12 pages using the document files
-   `01-…` … `12-…` (keep the "Version:" line at the top of each
-   page — findings cite document versions).
-3. In Jira, create a project (key PTP in our setup) and the four
-   issues from `data/harbor-lights-v1/` (HL-101 Done, HL-102 To Do,
-   HL-103 In Progress, HL-104 To Do).
-4. Run step 2 above, naming your page IDs / issue keys.
+2. Create one Confluence space and one Jira project (any keys).
+3. Ask the agent: "Seed the Harbor Lights demo data into space
+   <SPACEKEY> and project <PROJECTKEY>." It creates the 12 demo
+   pages and the four demo issues (HL-101 Done, HL-102 To Do,
+   HL-103 In Progress, HL-104 To Do) and returns their page IDs and
+   issue keys. Re-running is safe: existing demo items are skipped,
+   never overwritten.
+4. Run step 2 above, naming the returned page IDs / issue keys.
 
-Manual seeding takes roughly 15–20 minutes; the prepared site in
-step 2 is the fast path and produces identical results.
+The dataset also ships in this repository under
+`data/harbor-lights-v1/` if you prefer to create the pages manually
+(keep the "Version:" line at the top of each page — findings cite
+document versions).
 
 ## Notes
 

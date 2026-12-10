@@ -1,5 +1,6 @@
 import api, { route } from "@forge/api";
 import { kvs } from "@forge/kvs";
+import { DEMO_PAGES, DEMO_ISSUES } from "./demo-data.js";
 
 // ---------------------------------------------------------------------------
 // Promise to Place Forge app.
@@ -840,4 +841,121 @@ export async function getFindingState(payload) {
   const state = await kvs.get(`${prefix}:run:${runId}:finding:${findingId}:state`);
   const remediation = await kvs.get(`${prefix}:run:${runId}:finding:${findingId}:remediation`);
   return { status: "ok", runId, findingId, state: state || { findingId, state: "open" }, remediation: remediation || null };
+}
+
+// ---------------------------------------------------------------------------
+// Seed the Harbor Lights demo dataset into a Confluence space and a Jira
+// project, as the invoking user. Idempotent: pages/issues that already
+// exist (same title / same [HL-10x] label) are reported as skipped, never
+// duplicated or overwritten. Returns the created page IDs and issue keys
+// so a review can start immediately.
+// ---------------------------------------------------------------------------
+export async function seedDemoData(payload) {
+  logPayload("seedDemoData", payload);
+  const spaceKey = pickInput(payload, "spaceKey");
+  const projectKey = pickInput(payload, "projectKey");
+  if (!spaceKey || !projectKey) {
+    return { status: "error", detail: "seed-demo-data needs spaceKey and projectKey inputs." };
+  }
+  const conf = api.asUser();
+  const spaceRes = await conf.requestConfluence(route`/wiki/api/v2/spaces?keys=${spaceKey}`);
+  if (!spaceRes.ok) {
+    return { status: "error", httpStatus: spaceRes.status, detail: `Looking up Confluence space ${spaceKey} failed with HTTP ${spaceRes.status}.` };
+  }
+  const spaces = await spaceRes.json();
+  const space = spaces.results && spaces.results[0];
+  if (!space) {
+    return { status: "error", detail: `No Confluence space with key ${spaceKey} was found. Create the space first, then seed again.` };
+  }
+  const pages = [];
+  for (const page of DEMO_PAGES) {
+    const foundRes = await conf.requestConfluence(
+      route`/wiki/api/v2/pages?spaceId=${space.id}&title=${page.title}`
+    );
+    const found = foundRes.ok ? await foundRes.json() : null;
+    const existing = found && found.results && found.results[0];
+    if (existing) {
+      pages.push({ key: page.key, title: page.title, pageId: String(existing.id), created: false });
+      continue;
+    }
+    const createRes = await conf.requestConfluence(route`/wiki/api/v2/pages`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({
+        spaceId: space.id,
+        title: page.title,
+        status: "current",
+        body: { representation: "storage", value: page.html },
+      }),
+    });
+    if (!createRes.ok) {
+      pages.push({ key: page.key, title: page.title, pageId: null, created: false, httpStatus: createRes.status });
+      continue;
+    }
+    const created = await createRes.json();
+    pages.push({ key: page.key, title: page.title, pageId: String(created.id), created: true });
+  }
+  const issues = [];
+  const categoryFor = { "Done": "done", "In Progress": "indeterminate", "To Do": "new" };
+  for (const issue of DEMO_ISSUES) {
+    const jql = `project = ${projectKey} AND summary ~ "${issue.label}"`;
+    const searchRes = await conf.requestJira(
+      route`/rest/api/3/search/jql?jql=${jql}&fields=summary,status`
+    );
+    const search = searchRes.ok ? await searchRes.json() : null;
+    const hit = search && (search.issues || []).find((i) => (i.fields?.summary || "").includes(issue.label));
+    let key = hit && hit.key;
+    let created = false;
+    if (!key) {
+      const createRes = await conf.requestJira(route`/rest/api/3/issue`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({
+          fields: {
+            project: { key: projectKey },
+            summary: issue.summary,
+            issuetype: { name: "Task" },
+            description: textToAdf(issue.description),
+          },
+        }),
+      });
+      if (!createRes.ok) {
+        issues.push({ label: issue.label, key: null, created: false, httpStatus: createRes.status });
+        continue;
+      }
+      key = (await createRes.json()).key;
+      created = true;
+    }
+    // Move to the fixture status by status category, so localized
+    // workflow names (e.g. Japanese) still land correctly.
+    let statusName = hit ? hit.fields?.status?.name : null;
+    const wantCategory = categoryFor[issue.targetStatus];
+    const haveCategory = hit ? hit.fields?.status?.statusCategory?.key : "new";
+    if (key && wantCategory && haveCategory !== wantCategory) {
+      const trRes = await conf.requestJira(route`/rest/api/3/issue/${key}/transitions`);
+      const tr = trRes.ok ? await trRes.json() : null;
+      const t = tr && (tr.transitions || []).find((x) => x.to?.statusCategory?.key === wantCategory);
+      if (t) {
+        const doneRes = await conf.requestJira(route`/rest/api/3/issue/${key}/transitions`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Accept: "application/json" },
+          body: JSON.stringify({ transition: { id: t.id } }),
+        });
+        if (doneRes.ok) statusName = t.to.name;
+      }
+    }
+    issues.push({ label: issue.label, key, created, statusName: statusName || issue.targetStatus });
+  }
+  const failed = pages.filter((p) => !p.pageId).length + issues.filter((i) => !i.key).length;
+  return {
+    status: failed ? "partial" : "ok",
+    spaceKey,
+    spaceId: String(space.id),
+    projectKey,
+    pages,
+    issues,
+    detail: failed
+      ? `${failed} demo item(s) could not be created; see httpStatus per item. Re-running seed-demo-data is safe and will only create what is missing.`
+      : "Harbor Lights demo data is seeded. A review can now run over the returned page IDs and issue keys.",
+  };
 }

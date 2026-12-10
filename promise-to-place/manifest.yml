@@ -174,6 +174,7 @@ modules:
         - Run a consistency review of these Confluence pages and Jira issues
         - Check whether this event plan contradicts itself
         - Re-check a finding after the source documents changed
+        - Seed the Harbor Lights demo data into my space and project
       actions:
         - fetch-jira-issue
         - fetch-confluence-page
@@ -189,6 +190,7 @@ modules:
         - recheck-finding
         - confirm-close-finding
         - get-finding-state
+        - seed-demo-data
   action:
     - key: fetch-jira-issue
       name: Fetch a Jira issue
@@ -481,6 +483,27 @@ modules:
           required: true
           description: |
             "The finding to look up, for example F-1"
+    - key: seed-demo-data
+      name: Seed Harbor Lights demo data
+      function: seedDemoData
+      actionVerb: CREATE
+      description: >
+        Creates the fictional Harbor Lights demo pages and issues in the
+        given space and project, only after the user confirms both keys.
+        Safe to re-run: existing demo items are skipped.
+      inputs:
+        spaceKey:
+          title: Confluence space key
+          type: string
+          required: true
+          description: |
+            "The key of the Confluence space to create the demo pages in"
+        projectKey:
+          title: Jira project key
+          type: string
+          required: true
+          description: |
+            "The key of the Jira project to create the demo issues in, for example PTP"
   scheduledTrigger:
     - key: monitor-finding-sources
       function: monitorFindingSources
@@ -516,6 +539,8 @@ modules:
       handler: index.confirmCloseFinding
     - key: getFindingState
       handler: index.getFindingState
+    - key: seedDemoData
+      handler: index.seedDemoData
 app:
   runtime:
     name: nodejs24.x
@@ -527,6 +552,8 @@ permissions:
     - read:confluence-content.all
     - search:confluence
     - read:page:confluence
+    - write:page:confluence
+    - read:space:confluence
     - read:jira-work
     - write:jira-work
     - storage:app

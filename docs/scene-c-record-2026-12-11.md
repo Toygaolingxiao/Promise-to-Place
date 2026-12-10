@@ -47,3 +47,19 @@ east entrance), against the reviewer-authored answer set merged as PR #7
 - No live agent run over scenario C; no acceptance claim.
 - PR #6 (scenario B answer set) still awaits the reviewer's
   two-sentence restatement; B live acceptance (G2) still owed.
+
+## Seed-demo-data (same day, owner decision)
+
+Owner chose one-click seeding over prepared-site-only. New
+`seed-demo-data` action (asUser): given a Confluence space key and a
+Jira project key, creates the 12 Harbor Lights pages and 4 issues
+(statuses set by status category, so localized workflows land
+correctly), returns page IDs and issue keys, and is idempotent —
+existing demo items are skipped, never overwritten. Dataset embedded
+in `src/demo-data.js`, generated from `data/harbor-lights-v1/docs`.
+New scopes: `write:page:confluence`, `read:space:confluence` (major
+version; both installs need upgrade with scope confirmation).
+Installation instructions rewritten to the 3-step seed path.
+Action stub suite now **27 passed, 0 failed** (seed create, status
+move, idempotent re-run, unknown-space error). Not yet deployed or
+live-tested.
