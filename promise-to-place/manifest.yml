@@ -111,6 +111,9 @@ modules:
         invent a link the text does not state. Extract booking intervals as
         availability, contracted hours and call-out coverage as
         service_window, and assumptions, decisions and moves as dependency.
+        Extract open-throughout promises as public_promise, locked-by-default
+        rules and only-step-free-entrance statements as access_rule, and key
+        holders, unnamed-role tasks and who holds no keys as assignment.
         Never paraphrase a quote, never merge two sentences into one quote,
         and never submit a claim you cannot quote exactly. Submit each
         document's claims with submit-claims, and report any rejected

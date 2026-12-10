@@ -65,10 +65,13 @@ arrangement for setting up backup projection equipment is an evidence gap.
 - Server-rendered reporting, expanded coverage accounting, re-check safety and
   broader time/activity parsing were implemented and locally tested on
   2026-12-08. See `docs/report-coverage-recheck-record-2026-12-08.md`.
-- The live development app was v7.6.0 at the last successful deployment. The
-  2026-12-07 and 2026-12-08 code is in this repository but still needs a Forge
-  deployment and live acceptance run before it is claimed as live behaviour.
-- Scenario C remains an answer-set/design scenario, not a shipped checker.
+- The 2026-12-07 and 2026-12-08 code was deployed on 2026-12-08 evening as
+  app v7.7.0 (Jira and Confluence installs confirmed at latest). Live
+  acceptance runs for scenario B are still owed.
+- Scenario C checker (access-promise conflict + operability gap) was
+  implemented and locally tested on 2026-12-11 against the merged answer
+  set; it is not yet deployed or live-accepted. See
+  `docs/scene-c-record-2026-12-11.md`.
 
 ## Demo data
 

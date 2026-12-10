@@ -140,9 +140,10 @@ function parseAccessRule(quote) {
     /must not|shall not|may not|not be opened|cannot be opened|do not (?:open|admit)|no (?:public )?(?:admission|access)|remains (?:locked|closed)/i.test(quote) &&
     /until|before|only after/i.test(quote);
   const startsOnlyAfter = /starts only after|only after/i.test(quote);
+  const lockedByDefault = /remains locked|kept locked|stays locked|locked at all times/i.test(quote);
   const activities = parseActivities(quote);
   return {
-    polarity: prohibitedUntil ? "prohibited_until" : startsOnlyAfter ? "starts_only_after" : "other",
+    polarity: prohibitedUntil ? "prohibited_until" : lockedByDefault ? "locked_by_default" : startsOnlyAfter ? "starts_only_after" : "other",
     activities,
     mentionsSoundCheck: activities.includes("sound check"),
     mentionsHandover: activities.includes("handover"),
@@ -222,6 +223,14 @@ function parseClaimSemantics(type, quote) {
     noOutsideCoverage,
     documentedArrangement,
     requiresReadyBy: /\bmust be (?:ready|set up|installed|tested)\b|\bready by\b/i.test(q),
+    openThroughout: /\bopen throughout\b|\bopen at all times\b|\balways open\b|\bopen all day\b/i.test(q),
+    lockedByDefault: /remains locked|kept locked|stays locked|locked at all times/i.test(q),
+    deliveryException: /except during[^.]*deliver/i.test(q),
+    onlyAccess: /\bonly\b[^.]*\b(?:step-free|accessible) entrance\b|\bno alternative\b[^.]*\bentrance\b/i.test(q),
+    keyHolder: /\bkey\b[^.]*\b(?:held by|sits with)\b/i.test(q),
+    namedPersonMissing: /record the named person|name a key holder|named person[^.]*not (?:yet )?recorded/i.test(q),
+    noKeyRole: /does not cover[^.]*keys?\b|\bno key role\b|key holding is a [^.]*responsibility/i.test(q),
+    verificationOutstanding: /not yet done|still outstanding|confirm[^.]*usable end to end/i.test(q),
     leadTimeMinutes: parseDurationMinutes(q),
   };
 }
@@ -306,14 +315,14 @@ const UNKNOWN_THRESHOLD = 0.2;
 
 function isUnknownClaim(c) {
   if (c.type === "unknown") return true;
-  if ((c.type === "public_promise" || c.type === "time_use") && c.times && c.times.kind === "none" && (!c.audience || c.audience === "unstated")) return true;
+  if ((c.type === "public_promise" || c.type === "time_use") && c.times && c.times.kind === "none" && (!c.audience || c.audience === "unstated") && !(c.semantics && c.semantics.openThroughout)) return true;
   if (c.type === "access_rule" && (!c.rule || !c.rule.polarity)) return true;
   const s = c.semantics || {};
   if (c.type === "availability" && (!c.times || c.times.kind !== "interval" || (!s.booked && !s.available))) return true;
   if (c.type === "service_window" && !s.serviceWindow && !s.noOutsideCoverage && !s.documentedArrangement) return true;
   if (
     c.type === "dependency" &&
-    !s.assumed && !s.move && !s.setupRequired && s.decisionDeadline == null &&
+    !s.assumed && !s.move && !s.setupRequired && !s.verificationOutstanding && s.decisionDeadline == null &&
     !(c.dependsOn || []).length && !c.targetEntity && !c.serviceEntity
   ) return true;
   return false;
@@ -591,12 +600,134 @@ function checkDependencyGaps(usable) {
   return findings;
 }
 
+// Access promise vs locked-by-default rule (scenario C shape): a public
+// promise that an entrance is open throughout cannot hold together with a
+// rule keeping it locked except during deliveries — the exception, even
+// when it fires, opens the entrance only for that delivery. Confirmed
+// requires the no-alternative leg; without it the chain degrades.
+function checkAccessPromiseConflicts(usable) {
+  const findings = [];
+  const promises = usable.filter((c) => c.type === "public_promise" && claimSemantics(c).openThroughout);
+  const locked = usable.filter(
+    (c) => c.type === "access_rule" && (claimSemantics(c).lockedByDefault || (c.rule && c.rule.polarity === "locked_by_default"))
+  );
+  for (const promise of promises) {
+    for (const rule of locked) {
+      if (entityKeyOf(promise) !== entityKeyOf(rule)) continue;
+      const onlyAccess = usable.find(
+        (c) => claimSemantics(c).onlyAccess && entityKeyOf(c) === entityKeyOf(promise)
+      );
+      const deliveryElsewhere = usable.find(
+        (c) => /deliver/i.test(c.quote) && entityKeyOf(c) !== entityKeyOf(promise)
+      );
+      const evidence = uniqueIds([
+        promise.claimId, rule.claimId,
+        onlyAccess && onlyAccess.claimId,
+        deliveryElsewhere && deliveryElsewhere.claimId,
+      ]);
+      if (onlyAccess) {
+        findings.push({
+          kind: "access_promise_conflict",
+          type: "confirmed_conflict",
+          entity: promise.entity,
+          overlap: "throughout the festival",
+          evidence,
+          detail:
+            `${promise.entity} is promised open throughout, but the access rule keeps it ` +
+            `locked except during scheduled deliveries. A delivery exception opens it only ` +
+            `for that delivery, not throughout` +
+            (deliveryElsewhere ? `, and the documented deliveries are routed elsewhere.` : `.`) +
+            ` No alternative step-free entrance is documented.`,
+          windows: { promised: "open throughout", rule: "locked except during scheduled deliveries" },
+        });
+      } else {
+        findings.push({
+          kind: "access_promise_chain_incomplete",
+          type: "needs_human_judgement",
+          entity: promise.entity,
+          overlap: "throughout the festival",
+          evidence,
+          missing: ["whether an alternative step-free entrance exists"],
+          detail:
+            "An open-throughout promise and a locked-by-default rule were both extracted, " +
+            "but whether an alternative step-free entrance exists is not in the extracted " +
+            "claims, so no confirmed conflict is claimed.",
+        });
+      }
+    }
+  }
+  return findings;
+}
+
+// Operability gap (scenario C second leg): the only documented way to open
+// the entrance runs through a key held by an unnamed role, the naming task
+// is still open, and the people directing visitors hold no keys. That is an
+// evidence gap, reported separately from the promise/rule conflict.
+function checkAccessOperabilityGaps(usable) {
+  const findings = [];
+  const keyHolders = usable.filter((c) => claimSemantics(c).keyHolder);
+  const seenBase = new Set();
+  for (const holder of keyHolders) {
+    const baseKey = entityKeyOf(holder).replace(/\bkey\b/g, "").trim().replace(/\s+/g, " ");
+    if (seenBase.has(baseKey)) continue;
+    seenBase.add(baseKey);
+    const sameBase = (c) => {
+      const k = entityKeyOf(c).replace(/\bkey\b/g, "").trim().replace(/\s+/g, " ");
+      return k === baseKey || normalizeEntity(c.quote).includes(baseKey);
+    };
+    const namedMissing = usable.find((c) => claimSemantics(c).namedPersonMissing && sameBase(c));
+    const noKeyRole = usable.find((c) => claimSemantics(c).noKeyRole);
+    const verification = usable.find((c) => claimSemantics(c).verificationOutstanding && sameBase(c));
+    const evidence = uniqueIds([
+      holder.claimId,
+      namedMissing && namedMissing.claimId,
+      noKeyRole && noKeyRole.claimId,
+      verification && verification.claimId,
+    ]);
+    const missing = [];
+    if (!namedMissing) missing.push("whether a named key holder is recorded");
+    if (!noKeyRole) missing.push("whether the people directing visitors hold keys");
+    missing.push("a documented instruction to unlock the entrance for visitor access");
+    if (!verification) missing.push("on-site verification that the route is usable end to end");
+    if (namedMissing && noKeyRole) {
+      findings.push({
+        kind: "access_operability_gap",
+        type: "evidence_gap",
+        entity: holder.entity,
+        overlap: "festival day",
+        evidence,
+        missing,
+        detail:
+          `No documented arrangement makes the promised access operable: the key is held ` +
+          `by an unnamed role, the task to record a named person is still open, and the ` +
+          `volunteers directing visitors hold no keys` +
+          (verification ? `; the route's on-site verification is also outstanding.` : `.`),
+      });
+    } else if (namedMissing || noKeyRole) {
+      findings.push({
+        kind: "access_operability_chain_incomplete",
+        type: "needs_human_judgement",
+        entity: holder.entity,
+        overlap: "festival day",
+        evidence,
+        missing,
+        detail:
+          "The key-holding chain is incomplete in the extracted claims, so no evidence " +
+          "gap is claimed. Missing: " + missing.join("; ") + ".",
+      });
+    }
+  }
+  return findings;
+}
+
 function runChecks(claims) {
   const usable = claims.filter((c) => c.docStatus === "current" || !c.docStatus);
   const findings = [
     ...checkAudienceOverlaps(usable),
     ...checkBookedSpaceConflicts(usable),
     ...checkDependencyGaps(usable),
+    ...checkAccessPromiseConflicts(usable),
+    ...checkAccessOperabilityGaps(usable),
   ];
   const seen = new Set();
   const deduped = findings.filter((f) => {
