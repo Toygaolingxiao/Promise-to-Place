@@ -891,11 +891,18 @@ export async function seedDemoData(payload) {
   }
   const pages = [];
   for (const page of DEMO_PAGES) {
+    // Confluence v2 filter params are kebab-case (space-id); spaceId is
+    // silently ignored and title search then matches same-titled pages in
+    // OTHER spaces (live bug 2026-12-12: seeding a fresh space reported
+    // the old space's pages as seeded and created nothing). Filter
+    // defensively on the returned spaceId as well.
     const foundRes = await conf.requestConfluence(
-      route`/wiki/api/v2/pages?spaceId=${space.id}&title=${page.title}`
+      route`/wiki/api/v2/pages?space-id=${space.id}&title=${page.title}`
     );
     const found = foundRes.ok ? await foundRes.json() : null;
-    const existing = found && found.results && found.results[0];
+    const existing = found && (found.results || []).find(
+      (p) => String(p.spaceId) === String(space.id) && p.title === page.title
+    );
     if (existing) {
       pages.push({ key: page.key, title: page.title, pageId: String(existing.id), created: false });
       continue;
