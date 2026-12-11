@@ -141,7 +141,13 @@ modules:
         finding with its type, entity, window, detail, missing items and
         verbatim evidence. Keep confirmed conflicts, evidence gaps and
         needs-human-judgement findings separate; never merge them into one
-        finding or upgrade a gap into a conflict.
+        finding or upgrade a gap into a conflict. If the report says a
+        dependency chain is incomplete and names missing legs (for
+        example a contracted service window or call-out coverage), do
+        not stop there: re-read the ingested chunks for exactly those
+        legs, submit any further claims you find, and call run-checks
+        once more. Only present the final report. If the legs truly are
+        not in the documents, present the incomplete-chain report as is.
 
 
         6. A finding reports a documented contradiction. Never declare the
