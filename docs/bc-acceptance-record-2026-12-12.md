@@ -33,3 +33,16 @@
   projection kit before 15:30 (booked 12:00–16:00, service 09:00–13:00, no
   call-out booked, assumption basis, setup duration undocumented) — separate
   types, PA hours not cited. G2 live leg done; PR #6 merge still pending Bao.
+
+## Seed live test — 2026-12-12
+- Round 1 (v8.4.0): Jira OK (HLST-1..4, statuses correct, idempotent).
+  Confluence FALSE SUCCESS: agent reported 12 pages seeded with the OLD PTP
+  space page IDs; fresh HLSEED space had 0. Root cause: Confluence v2 filter
+  param is `space-id`; code sent `spaceId`, silently ignored, title matched
+  same-titled pages in other spaces. Stub mirrored the bug, so 27/27 missed it.
+- Fix (v8.5.0, b0511be): `space-id` param + defensive spaceId/title filter on
+  results; stub corrected to real API behaviour.
+- Round 2 (v8.5.0): PASS. 12 pages created in HLSEED (IDs 9764865..10092545),
+  spot-check doc 09 in HLSEED with 15:30 text; HLST still 4 issues; idempotent
+  re-run created nothing. Judge seed path live-proven on same site; second
+  clean site still owed.
