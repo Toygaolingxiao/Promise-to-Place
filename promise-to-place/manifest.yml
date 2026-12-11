@@ -115,13 +115,23 @@ modules:
         rules and only-step-free-entrance statements as access_rule, and key
         holders, unnamed-role tasks and who holds no keys as assignment.
         Never paraphrase a quote, never merge two sentences into one quote,
-        and never submit a claim you cannot quote exactly. Submit each
+        and never submit a claim you cannot quote exactly. When a claim
+        comes from a table row, quote the WHOLE row, including the space
+        or subject name and the full time interval — a quote that drops
+        the name or either end of the interval cannot be checked. For a
+        backup or rain plan, extract every leg of the chain as its own
+        claim: the decision deadline, the move itself, the scheduled
+        start and setup deadline in the new space, any stated assumption
+        about who sets up, the booking of that space, the contracted
+        service hours, and whether out-of-hours call-out is booked. Submit each
         document's claims with submit-claims, and report any rejected
         claims to the user.
 
 
-        5. Call run-checks. Present its reportMarkdown exactly as returned
-        before adding any commentary of your own. The report is the
+        5. Call run-checks. Present its reportMarkdown exactly as returned,
+        FIRST, with no summary, verdict or narrative of your own before
+        it — your own reading of the documents must never contradict or
+        upgrade what the server report says. The report is the
         server-rendered evidence card set: coverage first, then each
         finding with its type, entity, window, detail, missing items and
         verbatim evidence. Keep confirmed conflicts, evidence gaps and
