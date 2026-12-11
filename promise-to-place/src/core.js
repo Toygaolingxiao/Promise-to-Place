@@ -861,6 +861,32 @@ function findingStillHolds(freshCards, card) {
   });
 }
 
+
+// Deterministic safety net for the legs extractors most often drop:
+// contracted service hours and out-of-hours call-out terms. The model
+// reliably extracts the headline service hours (e.g. PA) and misses the
+// technician sentence after it, which silently degrades an evidence gap
+// to needs-human. Sentences are quoted verbatim and pass the same quote
+// gate as model claims; nothing is inferred beyond the sentence itself.
+function scanServiceWindowCandidates(text) {
+  const sentences = String(text || "").replace(/\s+/g, " ").match(/[^.!?]+[.!?]/g) || [];
+  const out = [];
+  let lastServiceEntity = null;
+  for (const raw of sentences) {
+    const sentence = raw.trim();
+    if (/contracted hours/i.test(sentence) && parseTimes(sentence).kind === "interval") {
+      const subject = sentence.split(/\s+is serviced by\s+|\s*,?\s*whose contracted hours/i)[0]
+        .replace(/^the\s+/i, "").trim();
+      const entity = subject && subject.length <= 60 ? subject : "contracted service";
+      lastServiceEntity = entity;
+      out.push({ type: "service_window", entity, quote: sentence });
+    } else if (/call-out/i.test(sentence) && /not (currently )?booked|separate arrangement/i.test(sentence)) {
+      out.push({ type: "service_window", entity: lastServiceEntity || "call-out service", quote: sentence });
+    }
+  }
+  return out;
+}
+
 // Server-rendered review report. The agent presents this text instead of
 // paraphrasing the result, so coverage and finding labels cannot drift in
 // prose (the G1 narrative-error lesson).
@@ -919,4 +945,4 @@ function buildReviewReport({ coverageStatus, coverage, failures, findings }) {
   return lines.join("\n").trim();
 }
 
-export { chunkText, verifyQuote, parseTimes, parseAudience, parseAccessRule, parseActivities, parseClaimSemantics, parseDurationMinutes, normalizeEntity, buildClaim, runChecks, fmtTime, decodeEntities, isUnknownClaim, applyUnknownGate, UNKNOWN_THRESHOLD, sha256Hex, findingContentHash, findingStillHolds, buildReviewReport };
+export { chunkText, verifyQuote, parseTimes, parseAudience, parseAccessRule, parseActivities, parseClaimSemantics, parseDurationMinutes, normalizeEntity, buildClaim, runChecks, fmtTime, decodeEntities, isUnknownClaim, applyUnknownGate, UNKNOWN_THRESHOLD, sha256Hex, findingContentHash, findingStillHolds, buildReviewReport, scanServiceWindowCandidates };

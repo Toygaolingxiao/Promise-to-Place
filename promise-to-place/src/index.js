@@ -238,7 +238,7 @@ export async function createRemediationIssue(payload) {
 // per site x Atlassian accountId (POC (b): the engine keeps its own
 // registry keys; no keyspace scans).
 // ---------------------------------------------------------------------------
-import { chunkText, buildClaim, runChecks as coreRunChecks, decodeEntities, applyUnknownGate, sha256Hex, findingContentHash, findingStillHolds, buildReviewReport, normalizeEntity } from "./core.js";
+import { chunkText, buildClaim, runChecks as coreRunChecks, decodeEntities, applyUnknownGate, sha256Hex, findingContentHash, findingStillHolds, buildReviewReport, normalizeEntity, scanServiceWindowCandidates } from "./core.js";
 
 function ctxOf(payload) {
   const c = (payload && payload.context) || {};
@@ -658,10 +658,32 @@ export async function runChecks(payload) {
   const prefix = runPrefix(payload);
   const claims = (await kvs.get(`${prefix}:run:${runId}:claims`)) || [];
   const docs = [];
+  const fullDocs = [];
   for (const docId of run.docIds) {
     const doc = await kvs.get(`${prefix}:run:${runId}:doc:${docId}`);
-    if (doc) docs.push({ docId, title: doc.title, claims: claims.filter((c) => c.docId === docId).length });
+    if (doc) { docs.push({ docId, title: doc.title, claims: 0 }); fullDocs.push({ docId, ...doc }); }
   }
+  // Deterministic safety net: contracted-hours / call-out sentences the
+  // extractor dropped become server-scanned claims through the same
+  // verbatim quote gate, so a missed leg cannot silently degrade an
+  // evidence gap. Deduped against submitted quotes.
+  let scanned = 0;
+  for (const doc of fullDocs) {
+    for (const cand of scanServiceWindowCandidates(doc.text)) {
+      if (claims.some((c) => c.docId === doc.docId && c.quote === cand.quote)) continue;
+      const r = buildClaim(
+        { docId: doc.docId, title: doc.title, version: doc.version, text: doc.text },
+        { ...cand, claimId: `S-${claims.length + 1}` }
+      );
+      if (!r.ok) continue;
+      r.claim.docStatus = doc.docStatus || "current";
+      r.claim.source = "server-scan";
+      claims.push(r.claim);
+      scanned += 1;
+    }
+  }
+  if (scanned) await kvs.set(`${prefix}:run:${runId}:claims`, claims);
+  for (const d of docs) d.claims = claims.filter((c) => c.docId === d.docId).length;
   const gated = applyUnknownGate(coreRunChecks(claims), claims);
   const cards = evidenceCards(claims, gated.findings);
   const documentsWithNoClaims = docs.filter((d) => d.claims === 0);
