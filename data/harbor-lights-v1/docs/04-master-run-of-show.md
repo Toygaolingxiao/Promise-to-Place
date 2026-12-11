@@ -22,3 +22,12 @@ All times JST.
 The 13:00 doors entry assumes the Main Hall sound check and the
 formal handover back to the venue team are complete. The run of
 show does not authorise opening the hall during a sound check.
+
+## Build-up and breakdown
+
+Build-up covers fencing, power distribution, stage and signage
+installation, and stall layout marking. Breakdown covers equipment
+collection, site cleaning, waste removal and handing the grounds
+back to the venue manager. This master sheet is the single source
+for the day; team sheets are extracts from it, and only the
+production lead edits the master.

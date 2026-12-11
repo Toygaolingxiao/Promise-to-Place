@@ -28,3 +28,13 @@ The communications team updates the public programme page and the
 entrance signage. The volunteer coordinator re-briefs the Door Team
 and Info Desk Team. The security lead confirms entrance staffing
 for the Community Room.
+
+## Other disruption scenarios
+
+Power failure: the production lead decides whether to pause the
+programme, the festival director is informed first, and the first
+step is a PA announcement asking visitors to stay clear of cable
+runs. Late artist: the stage manager decides on running-order
+changes, the information tent is told before any public
+announcement, and the first step is to extend the preceding act's
+changeover music.

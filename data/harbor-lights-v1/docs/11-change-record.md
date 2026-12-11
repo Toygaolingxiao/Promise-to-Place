@@ -26,3 +26,12 @@ programme as if it were current is an error.
 A document being corrected does not close an on-site verification
 item. Items close only when someone has physically checked and
 recorded it here.
+
+## Preparation progress
+
+| Item | Status |
+|---|---|
+| Venue consultation | Complete |
+| Stall applications | Complete |
+| Neighbour notification letters | Sent |
+| Volunteer briefing pack | In preparation |

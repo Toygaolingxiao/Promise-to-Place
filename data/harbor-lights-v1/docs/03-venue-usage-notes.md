@@ -23,3 +23,12 @@ has finished. Public admission is a venue-team responsibility and starts only af
 ## Entrances
 
 Main entrance (plaza side) and east entrance (garden side). The east entrance is the venue's only step-free entrance. Entrance locking and staffing are defined in the security manual (06), not in this document.
+
+## Safety equipment and muster points
+
+Fire extinguishers and the AED are mounted beside the venue office
+door and at the plaza information tent. The evacuation muster
+point is the riverside lawn; stewards direct visitors there and
+report headcounts to the venue manager. Vehicles are not permitted
+beyond the loading dock barrier during the festival. Toilet blocks
+are at the plaza and behind the community building.

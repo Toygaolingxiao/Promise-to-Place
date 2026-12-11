@@ -25,3 +25,13 @@ The main entrance is on the plaza side of the Main Hall. The east entrance provi
 
 Information desk at the main entrance; first aid post next to the
 outdoor stage; water stations on the plaza and the lawn.
+
+## Getting here and facilities
+
+The venue is a short walk from Harbor Station; bicycle parking is
+by the west fence and car parking is at the municipal lot across
+the river. Toilets, a nursing room and the first-aid point are
+signposted from the main plaza. Lost children and lost property are
+handled at the information tent beside the plaza. Please sort
+rubbish into the labelled bins at each food stall area and take
+bottles home where possible.

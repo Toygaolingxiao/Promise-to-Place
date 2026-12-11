@@ -17,3 +17,13 @@ doors open; before doors, it prepares signage and queue barriers at
 both entrances.
 
 Volunteers directing visitors to the east entrance for step-free access should send them to the east entrance as described in the public programme. The volunteer guide does not cover entrance keys; key holding is a security-team responsibility (see document 06).
+
+## Radios, breaks and welfare
+
+Radio channels: channel 1 for all-team calls, channel 2 for gates,
+channel 3 for stage and production. Volunteers sign in at the
+information tent, collect a vest and radio, and return both at the
+end of their shift. Drinking water and a shaded rest area are
+behind the information tent; shift leads check that everyone takes
+their break. Lost property handed in anywhere is logged at the
+information tent.

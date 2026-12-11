@@ -23,3 +23,16 @@ separate arrangement only and is not currently booked.
 
 Food stalls set up on the plaza between 08:00 and 10:30. Stall
 holders use the plaza service gate, not the east entrance.
+
+## Stall holders
+
+| Stall | Category | Pitch |
+|---|---|---|
+| Harbor Bakery | Baked goods | F-1 |
+| Old Town Noodles | Hot food | F-2 |
+| Riverside Coffee | Drinks | F-3 |
+| Choir Society Craft Table | Crafts | C-1 |
+| Maritime Museum Shop | Goods | C-2 |
+
+The generator and spare fuel are stored in the fenced compound
+behind the loading dock, away from public areas.

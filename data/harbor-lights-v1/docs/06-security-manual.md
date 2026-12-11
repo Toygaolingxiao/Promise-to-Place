@@ -22,3 +22,12 @@ The main entrance is staffed from 30 minutes before doors (security staff and th
 The lawn is closed during the outdoor sound check (10:00–11:00) and
 reopens when the check finishes. Plaza and lawn capacities are
 monitored by the security team from 11:00.
+
+## Command chain and lost children
+
+The chain of command runs from the festival director through the
+security team leader on duty to gate and plaza stewards. Evacuation
+announcements are made from the main stage PA and repeated by
+stewards with megaphones. A found child is brought to the
+information tent, a description is logged, and announcements are
+made without broadcasting the child's full name.

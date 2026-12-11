@@ -19,3 +19,11 @@ not a schedule.
 The budget contains no contingency line for out-of-hours supplier
 call-out. Any call-out outside contracted service hours needs a
 separate approval from the festival director.
+
+## Income side
+
+Income comes from city cultural grants, stall pitch fees,
+programme advertising from Old Town merchants, and donations
+collected at the information tent. A general reserve line covers
+weather-related consumables such as rain ponchos and ground
+sheeting.
