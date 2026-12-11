@@ -435,6 +435,21 @@ function checkAudienceOverlaps(usable) {
 // A scheduled use of a space inside an asserted booking of that same space
 // is a confirmed conflict: both sides are stated facts. This is B-F1's
 // shape, kept separate from the equipment evidence gap below.
+// The extracting model does not always fill targetEntity. When it does
+// not, the setup/scheduled-use quote itself usually names the space
+// ("set up and tested in the Community Room before 15:30"), so resolve
+// the location from the quote against the booked entities present.
+function resolveLocationKey(claim, usable) {
+  const direct = normalizeEntity(claim.targetEntity || claim.entity);
+  const bookings = usable.filter(
+    (c) => c.type === "availability" && claimSemantics(c).booked
+  );
+  if (bookings.some((b) => entityKeyOf(b) === direct)) return direct;
+  const quoteKey = normalizeEntity(claim.quote);
+  const named = bookings.find((b) => entityKeyOf(b) && quoteKey.includes(entityKeyOf(b)));
+  return named ? entityKeyOf(named) : direct;
+}
+
 function checkBookedSpaceConflicts(usable) {
   const findings = [];
   const bookings = usable.filter(
@@ -449,7 +464,7 @@ function checkBookedSpaceConflicts(usable) {
     );
   });
   for (const use of scheduled) {
-    const locationKey = normalizeEntity(use.targetEntity || use.entity);
+    const locationKey = resolveLocationKey(use, usable);
     for (const booking of bookings) {
       if (entityKeyOf(booking) !== locationKey) continue;
       const ov = pointOrIntervalOverlap(use.times, booking.times);
@@ -509,7 +524,7 @@ function checkDependencyGaps(usable) {
   for (const setup of setups) {
     const s = claimSemantics(setup);
     const deadline = s.setupDeadline;
-    const locationKey = normalizeEntity(setup.targetEntity || setup.entity);
+    const locationKey = resolveLocationKey(setup, usable);
     const serviceKey = serviceKeyForSetup(setup, usable);
     const booking = usable.find(
       (c) =>
@@ -890,7 +905,11 @@ function buildReviewReport({ coverageStatus, coverage, failures, findings }) {
     if (f.detail) lines.push(f.detail);
     if ((f.missing || []).length) lines.push(`Missing evidence: ${f.missing.join("; ")}.`);
     lines.push("Evidence:");
+    const seenEvidence = new Set();
     for (const e of f.evidence || []) {
+      const key = `${e.docTitle}|${String(e.quote || "").replace(/\s+/g, " ").trim()}`;
+      if (seenEvidence.has(key)) continue;
+      seenEvidence.add(key);
       lines.push(`- ${e.docTitle}${e.docVersion ? ` (${e.docVersion})` : ""}`);
       lines.push(`  > ${String(e.quote || "").replace(/\s+/g, " ").trim()}`);
     }

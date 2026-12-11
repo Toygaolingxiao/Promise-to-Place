@@ -123,7 +123,12 @@ modules:
         claim: the decision deadline, the move itself, the scheduled
         start and setup deadline in the new space, any stated assumption
         about who sets up, the booking of that space, the contracted
-        service hours, and whether out-of-hours call-out is booked. Submit each
+        service hours, and whether out-of-hours call-out is booked.
+        Before calling run-checks, check your own extraction against
+        that list: if a document in scope states contracted hours or
+        call-out terms and you have submitted no service_window claim
+        for it, go back and extract it. Submitting only a handful of
+        claims for a multi-document scope is a sign legs were missed. Submit each
         document's claims with submit-claims, and report any rejected
         claims to the user.
 
