@@ -1,5 +1,6 @@
 import api, { route } from "@forge/api";
 import { kvs } from "@forge/kvs";
+import Resolver from "@forge/resolver";
 import { DEMO_PAGES, DEMO_ISSUES } from "./demo-data.js";
 
 // ---------------------------------------------------------------------------
@@ -242,7 +243,10 @@ import { chunkText, buildClaim, runChecks as coreRunChecks, decodeEntities, appl
 
 function ctxOf(payload) {
   const c = (payload && payload.context) || {};
-  return { accountId: c.accountId || "unknown", cloudId: c.cloudId || "unknown" };
+  return {
+    accountId: c.accountId || (c.user && c.user.accountId) || "unknown",
+    cloudId: c.cloudId || "unknown",
+  };
 }
 function runPrefix(payload) {
   const { accountId, cloudId } = ctxOf(payload);
@@ -251,6 +255,26 @@ function runPrefix(payload) {
 async function loadRun(payload, runId) {
   if (!runId) return null;
   return (await kvs.get(`${runPrefix(payload)}:run:${runId}`)) || null;
+}
+
+// ---------------------------------------------------------------------------
+// Per-user run index for the read-only evidence board (Custom UI).
+// The board cannot scan KVS, so startReviewRun / runChecks maintain a
+// small newest-first index under the same per-user prefix. Index writes
+// are best-effort: a failure here must never break a review.
+// ---------------------------------------------------------------------------
+const RUN_INDEX_CAP = 20;
+async function updateRunIndex(payload, entry) {
+  try {
+    const key = `${runPrefix(payload)}:run-index`;
+    const index = (await kvs.get(key)) || [];
+    const existing = index.find((e) => e.runId === entry.runId) || {};
+    const merged = { ...existing, ...entry };
+    const rest = index.filter((e) => e.runId !== entry.runId);
+    await kvs.set(key, [merged, ...rest].slice(0, RUN_INDEX_CAP));
+  } catch (e) {
+    console.log(`updateRunIndex failed (non-fatal): ${e && e.message}`);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -458,6 +482,10 @@ export async function startReviewRun(payload) {
     docIds: [], failures: [], rejectedClaims: [], duplicateClaims: 0,
   };
   await kvs.set(`${runPrefix(payload)}:run:${runId}`, run);
+  await updateRunIndex(payload, {
+    runId, label, createdAt: run.createdAt, lastCheckedAt: null,
+    coverageStatus: null, findingCount: null,
+  });
   return { status: "ok", runId, label };
 }
 
@@ -708,6 +736,11 @@ export async function runChecks(payload) {
   const coverageStatus = coverageReasons.length ? "incomplete" : "complete";
   await kvs.set(`${prefix}:run:${runId}:findings`, cards);
   await kvs.set(`${prefix}:run:${runId}:coverage`, coverageBlock);
+  await updateRunIndex(payload, {
+    runId, label: run.label, createdAt: run.createdAt,
+    lastCheckedAt: new Date().toISOString(),
+    coverageStatus, findingCount: cards.length,
+  });
   return {
     status: "ok",
     coverageStatus,
@@ -988,3 +1021,62 @@ export async function seedDemoData(payload) {
       : "Harbor Lights demo data is seeded. A review can now run over the returned page IDs and issue keys.",
   };
 }
+
+// ---------------------------------------------------------------------------
+// Read-only evidence board (Forge Custom UI global pages in Jira and
+// Confluence). The resolver only reads the invoking user's own runs —
+// the same per-user KVS prefix the agent actions write — and performs
+// no writes. Closure state and the remediation issue key are joined
+// onto each finding card so the board shows the full loop at a glance.
+// ---------------------------------------------------------------------------
+export async function getDashboardData(payload) {
+  const prefix = runPrefix(payload);
+  const index = (await kvs.get(`${prefix}:run-index`)) || [];
+  const runs = [];
+  for (const entry of index.slice(0, 10)) {
+    const run = await loadRun(payload, entry.runId);
+    if (!run) continue;
+    const cards = (await kvs.get(`${prefix}:run:${entry.runId}:findings`)) || [];
+    const coverage = (await kvs.get(`${prefix}:run:${entry.runId}:coverage`)) || null;
+    const coverageStatus = !coverage
+      ? null
+      : (run.failures || []).length > 0 ||
+          coverage.unknownGateFired ||
+          (coverage.documentsWithNoClaims || []).length > 0
+        ? "incomplete"
+        : "complete";
+    const findings = [];
+    for (const card of cards) {
+      const state = await kvs.get(
+        `${prefix}:run:${entry.runId}:finding:${card.findingId}:state`
+      );
+      const remediation = await kvs.get(
+        `${prefix}:run:${entry.runId}:finding:${card.findingId}:remediation`
+      );
+      findings.push({
+        ...card,
+        closureState: (state && state.state) || "open",
+        closedAt: (state && state.closedAt) || null,
+        remediationIssueKey: (remediation && remediation.issueKey) || null,
+      });
+    }
+    runs.push({
+      runId: entry.runId,
+      label: run.label || entry.label || "review",
+      createdAt: run.createdAt || entry.createdAt || null,
+      lastCheckedAt: entry.lastCheckedAt || null,
+      coverageStatus,
+      coverage,
+      failures: run.failures || [],
+      findings,
+    });
+  }
+  console.log(`getDashboard prefix=${prefix} runs=${runs.length}`);
+  return { status: "ok", runs };
+}
+
+const resolver = new Resolver();
+resolver.define("getDashboard", async (req) =>
+  getDashboardData({ context: (req && req.context) || {} })
+);
+export const handler = resolver.getDefinitions();

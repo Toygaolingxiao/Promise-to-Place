@@ -148,6 +148,11 @@ modules:
         legs, submit any further claims you find, and call run-checks
         once more. Only present the final report. If the legs truly are
         not in the documents, present the incomplete-chain report as is.
+        After presenting the report, tell the user the same evidence —
+        coverage, findings, verbatim quotes and closure state — is on
+        the Promise to Place evidence board in the same product (Jira or
+        Confluence) where they ran this review; runs are stored per
+        product, so the other product's board will not show it.
 
 
         6. A finding reports a documented contradiction. Never declare the
@@ -525,6 +530,19 @@ modules:
           required: true
           description: |
             "The key of the Jira project to create the demo issues in, for example PTP"
+  jira:globalPage:
+    - key: promise-to-place-evidence-board-jira
+      resource: evidence-board
+      resolver:
+        function: evidenceBoardResolver
+      title: Promise to Place
+  confluence:globalPage:
+    - key: promise-to-place-evidence-board-confluence
+      resource: evidence-board
+      resolver:
+        function: evidenceBoardResolver
+      title: Promise to Place
+      route: promise-to-place
   scheduledTrigger:
     - key: monitor-finding-sources
       function: monitorFindingSources
@@ -562,6 +580,11 @@ modules:
       handler: index.getFindingState
     - key: seedDemoData
       handler: index.seedDemoData
+    - key: evidenceBoardResolver
+      handler: index.handler
+resources:
+  - key: evidence-board
+    path: static
 app:
   runtime:
     name: nodejs24.x
