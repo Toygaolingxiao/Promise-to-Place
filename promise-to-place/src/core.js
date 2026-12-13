@@ -221,11 +221,101 @@ function parseAccessRule(quote) {
 // while keeping genuinely different services (PA systems) apart.
 function normalizeEntity(entity) {
   return String(entity || "")
+    .normalize("NFKC")
     .toLowerCase()
     .replace(/\([^)]*\)/g, " ")
-    .replace(/[^a-z0-9]+/g, " ")
+    // Keep Unicode letters/numbers. The previous ASCII-only class erased
+    // Japanese entity names entirely, which made distinct entities share
+    // the empty key and made quote.includes("") vacuously true.
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
     .trim()
     .replace(/\s+/g, " ");
+}
+
+function entityTokens(entity) {
+  const normalized = normalizeEntity(entity);
+  return normalized ? normalized.split(" ") : [];
+}
+
+function entityAliasKey(entity) {
+  const tokens = entityTokens(entity);
+  while (tokens.length > 1 && ["the", "a", "an"].includes(tokens[0])) tokens.shift();
+  return tokens.join(" ");
+}
+
+// Exact entity identity and alias identity are deliberately different
+// strengths of evidence. An article difference ("the east entrance") or a
+// token-subset name ("east entrance" / "east entrance step-free route") is
+// useful for surfacing a possible relation, but it is not proof that two
+// documents name the same entity. Callers therefore cap every finding that
+// depends on an alias join at needs-human; alias matching can never create
+// a confirmed conflict or an evidence gap.
+function entityMatch(left, right) {
+  const leftKey = normalizeEntity(left);
+  const rightKey = normalizeEntity(right);
+  if (!leftKey || !rightKey) return null;
+  if (leftKey === rightKey) return "exact";
+  const leftAlias = entityAliasKey(left);
+  const rightAlias = entityAliasKey(right);
+  if (leftAlias && leftAlias === rightAlias) return "alias";
+  const leftTokens = new Set(leftAlias.split(" ").filter(Boolean));
+  const rightTokens = new Set(rightAlias.split(" ").filter(Boolean));
+  const smaller = leftTokens.size <= rightTokens.size ? leftTokens : rightTokens;
+  const larger = smaller === leftTokens ? rightTokens : leftTokens;
+  // Require at least two tokens for containment. A one-token substring is
+  // too weak (and, for CJK names without spaces, often a different place).
+  if (smaller.size >= 2 && [...smaller].every((token) => larger.has(token))) return "alias";
+  return null;
+}
+
+function combineEntityMatches(matches) {
+  if (matches.some((match) => !match)) return null;
+  return matches.some((match) => match === "alias") ? "alias" : "exact";
+}
+
+function capFindingForEntityMatch(finding, match, names) {
+  if (match !== "alias") return finding;
+  const aliases = [...new Set((names || []).filter(Boolean).map(String))];
+  const nameText = aliases.length >= 2
+    ? ` Entity names differ (${aliases.map((name) => `\"${name}\"`).join(" vs ")});`
+    : " Entity names differ;";
+  return {
+    ...finding,
+    type: "needs_human_judgement",
+    entityMatch: "alias",
+    entityAliases: aliases,
+    detail:
+      `${finding.detail || ""}${nameText} this alias match is not treated as exact ` +
+      "entity identity, so no confirmed conflict or evidence gap is claimed.",
+  };
+}
+
+function quoteContainsEntity(quote, entity) {
+  const entityKey = normalizeEntity(entity);
+  if (!entityKey) return false;
+  const quoteKey = normalizeEntity(quote);
+  if (!quoteKey) return false;
+  if (entityKey.includes(" ")) {
+    return ` ${quoteKey} `.includes(` ${entityKey} `);
+  }
+  // A single CJK token has no word boundaries in the normalized text, so a
+  // substring check is the only available signal. A single Latin token must
+  // match a whole token, not a prefix of another word.
+  if (/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(entityKey)) {
+    return quoteKey.includes(entityKey);
+  }
+  return quoteKey.split(" ").includes(entityKey);
+}
+
+function claimEntityMatch(claim, entity) {
+  const candidates = [claim?.entity, claim?.targetEntity, claim?.serviceEntity].filter(Boolean);
+  let sawAlias = false;
+  for (const candidate of candidates) {
+    const match = entityMatch(candidate, entity);
+    if (match === "exact") return "exact";
+    if (match === "alias") sawAlias = true;
+  }
+  return sawAlias ? "alias" : null;
 }
 
 function parseDurationMinutes(quote) {
@@ -448,15 +538,23 @@ function checkAudienceOverlaps(usable) {
   const rules = usable.filter((c) => c.type === "access_rule" && c.rule && c.rule.polarity === "prohibited_until");
   for (const pub of publics) {
     for (const staff of staffOnly) {
-      if (entityKeyOf(pub) !== entityKeyOf(staff)) continue;
+      const pairMatch = entityMatch(pub.entity, staff.entity);
+      if (!pairMatch) continue;
       const ov = overlapOf(pub.times, staff.times);
       if (!ov) continue;
-      const supporting = rules.filter(
-        (r) => entityKeyOf(r) === entityKeyOf(pub) || normalizeEntity(r.quote).includes(entityKeyOf(pub))
-      );
+      const supporting = rules
+        .map((rule) => {
+          const byEntity = entityMatch(rule.entity, pub.entity);
+          const byQuote = quoteContainsEntity(rule.quote, pub.entity) ? "exact" : null;
+          return { rule, match: byEntity === "exact" || byQuote === "exact" ? "exact" : byEntity };
+        })
+        .filter((entry) => entry.match)
+        // Prefer an exact rule over an alias rule so corroboration does not
+        // weaken an otherwise exact three-source finding.
+        .sort((a, b) => (a.match === b.match ? 0 : a.match === "exact" ? -1 : 1));
       const staffActivities = parseActivities(staff.quote);
-      const ruleForActivity = supporting.find((r) =>
-        (r.rule.activities || []).some((a) => staffActivities.includes(a))
+      const ruleEntry = supporting.find(({ rule }) =>
+        (rule.rule.activities || []).some((a) => staffActivities.includes(a))
       );
       const base = {
         kind: "audience_overlap",
@@ -471,30 +569,37 @@ function checkAudienceOverlaps(usable) {
           staffOnly: intervalText(staff.times),
         },
       };
-      if (ruleForActivity) {
-        findings.push({
+      if (ruleEntry) {
+        const match = combineEntityMatches([pairMatch, ruleEntry.match]);
+        findings.push(capFindingForEntityMatch({
           ...base,
           type: "confirmed_conflict",
-          evidence: [pub.claimId, staff.claimId, ruleForActivity.claimId],
-          ruleClaimId: ruleForActivity.claimId,
-        });
+          evidence: [pub.claimId, staff.claimId, ruleEntry.rule.claimId],
+          ruleClaimId: ruleEntry.rule.claimId,
+        }, match, [pub.entity, staff.entity, ruleEntry.rule.entity]));
       } else {
-        findings.push({ ...base, type: "overlap_needs_rule", evidence: [pub.claimId, staff.claimId] });
+        findings.push(capFindingForEntityMatch(
+          { ...base, type: "overlap_needs_rule", evidence: [pub.claimId, staff.claimId] },
+          pairMatch,
+          [pub.entity, staff.entity]
+        ));
       }
     }
   }
   // Merge findings about the same entity and the same overlap window:
   // corroborating sources (e.g. a run-of-show row restating the promise)
-  // strengthen the one finding instead of spawning duplicates.
+  // strengthen the one finding instead of spawning duplicates. Exact and
+  // alias findings stay separate so alias evidence cannot upgrade itself by
+  // being folded into an exact finding (or drag an exact finding down).
   const merged = new Map();
   for (const f of findings) {
-    const key = `${normalizeEntity(f.entity)}|${f.overlap}`;
+    const key = `${entityAliasKey(f.entity)}|${f.overlap}|${f.entityMatch || "exact"}`;
     if (!merged.has(key)) {
       merged.set(key, { ...f, evidence: [...f.evidence] });
     } else {
       const m = merged.get(key);
       for (const id of f.evidence) if (!m.evidence.includes(id)) m.evidence.push(id);
-      if (f.type === "confirmed_conflict") {
+      if (f.type === "confirmed_conflict" && m.entityMatch !== "alias") {
         m.type = "confirmed_conflict";
         m.ruleClaimId = f.ruleClaimId;
       }
@@ -510,15 +615,22 @@ function checkAudienceOverlaps(usable) {
 // not, the setup/scheduled-use quote itself usually names the space
 // ("set up and tested in the Community Room before 15:30"), so resolve
 // the location from the quote against the booked entities present.
-function resolveLocationKey(claim, usable) {
-  const direct = normalizeEntity(claim.targetEntity || claim.entity);
+function resolveLocation(claim, usable) {
+  const directName = claim.targetEntity || claim.entity || "";
   const bookings = usable.filter(
     (c) => c.type === "availability" && claimSemantics(c).booked
   );
-  if (bookings.some((b) => entityKeyOf(b) === direct)) return direct;
-  const quoteKey = normalizeEntity(claim.quote);
-  const named = bookings.find((b) => entityKeyOf(b) && quoteKey.includes(entityKeyOf(b)));
-  return named ? entityKeyOf(named) : direct;
+  const exact = bookings.find((b) => entityMatch(directName, b.entity) === "exact");
+  if (exact) return { key: entityKeyOf(exact), entity: exact.entity, match: "exact", names: [directName, exact.entity] };
+  const alias = bookings.find((b) => entityMatch(directName, b.entity) === "alias");
+  if (alias) return { key: entityKeyOf(alias), entity: alias.entity, match: "alias", names: [directName, alias.entity] };
+  const named = bookings.find((b) => quoteContainsEntity(claim.quote, b.entity));
+  if (named) return { key: entityKeyOf(named), entity: named.entity, match: "exact", names: [named.entity] };
+  const namedAlias = bookings.find((b) => quoteContainsEntity(claim.quote, entityAliasKey(b.entity)));
+  if (namedAlias) {
+    return { key: entityKeyOf(namedAlias), entity: namedAlias.entity, match: "alias", names: [directName, namedAlias.entity] };
+  }
+  return { key: normalizeEntity(directName), entity: directName, match: "exact", names: [directName] };
 }
 
 function checkBookedSpaceConflicts(usable) {
@@ -535,19 +647,25 @@ function checkBookedSpaceConflicts(usable) {
     );
   });
   for (const use of scheduled) {
-    const locationKey = resolveLocationKey(use, usable);
+    const location = resolveLocation(use, usable);
     for (const booking of bookings) {
-      if (entityKeyOf(booking) !== locationKey) continue;
+      const bookingMatch = entityMatch(booking.entity, location.entity);
+      if (!bookingMatch) continue;
       const ov = pointOrIntervalOverlap(use.times, booking.times);
       if (!ov) continue;
+      // A move claim is corroboration, not an essential leg. Only exact
+      // corroboration is attached; an alias move must not downgrade (or
+      // upgrade) an otherwise exact booked-space conflict.
       const move = usable.find((c) => {
         const s = claimSemantics(c);
         return (
           c.type === "dependency" && s.move &&
-          (normalizeEntity(c.targetEntity) === locationKey || normalizeEntity(c.quote).includes(locationKey))
+          (entityMatch(c.targetEntity, location.entity) === "exact" ||
+            quoteContainsEntity(c.quote, location.entity))
         );
       });
-      findings.push({
+      const match = combineEntityMatches([location.match, bookingMatch]);
+      findings.push(capFindingForEntityMatch({
         kind: "booked_space_conflict",
         type: "confirmed_conflict",
         entity: booking.entity,
@@ -561,7 +679,7 @@ function checkBookedSpaceConflicts(usable) {
           scheduled: use.times.kind === "point" ? fmtTime(use.times.at) : intervalText(use.times),
           booked: intervalText(booking.times),
         },
-      });
+      }, match, [...location.names, booking.entity]));
     }
   }
   // The scheduled start and the setup deadline are usually two claims
@@ -579,20 +697,58 @@ function checkBookedSpaceConflicts(usable) {
   return [...merged.values()];
 }
 
-function serviceKeyForSetup(setup, usable) {
+function resolveService(setup, usable) {
   const explicit = setup.serviceEntity || (setup.dependsOn || [])[0];
-  if (explicit) return normalizeEntity(explicit);
-  const quoteKey = normalizeEntity(setup.quote);
-  const service = usable.find((c) => {
-    if (c.type !== "service_window" || !claimSemantics(c).serviceWindow) return false;
-    const tokens = entityKeyOf(c).split(" ").filter((t) => t.length > 2);
-    return tokens.length > 0 && tokens.filter((t) => quoteKey.includes(t)).length >= Math.min(2, tokens.length);
-  });
-  return service ? entityKeyOf(service) : entityKeyOf(setup);
+  const serviceClaims = usable.filter((c) => c.type === "service_window");
+  if (explicit) {
+    const exact = serviceClaims.some((c) =>
+      [c.entity, c.serviceEntity].some((name) => entityMatch(explicit, name) === "exact")
+    );
+    const aliasClaim = serviceClaims.find((c) =>
+      [c.entity, c.serviceEntity].some((name) => entityMatch(explicit, name) === "alias")
+    );
+    return {
+      key: normalizeEntity(explicit),
+      entity: explicit,
+      match: !exact && aliasClaim ? "alias" : "exact",
+      names: [explicit, aliasClaim && aliasClaim.entity].filter(Boolean),
+    };
+  }
+  const quoteTokens = new Set(entityTokens(setup.quote));
+  const candidates = serviceClaims
+    .filter((c) => claimSemantics(c).serviceWindow)
+    .map((claim) => {
+      if (quoteContainsEntity(setup.quote, claim.entity)) return { claim, match: "exact" };
+      const tokens = entityTokens(claim.entity).filter((t) => t.length > 2);
+      const partial = tokens.length > 0 &&
+        tokens.filter((t) => quoteTokens.has(t)).length >= Math.min(2, tokens.length);
+      return partial ? { claim, match: "alias" } : null;
+    })
+    .filter(Boolean)
+    .sort((a, b) => (a.match === b.match ? 0 : a.match === "exact" ? -1 : 1));
+  if (candidates.length) {
+    const { claim, match } = candidates[0];
+    return { key: entityKeyOf(claim), entity: claim.entity, match, names: [setup.entity, claim.entity] };
+  }
+  return { key: entityKeyOf(setup), entity: setup.entity, match: "exact", names: [setup.entity] };
 }
 
-function sameService(c, serviceKey) {
-  return entityKeyOf(c) === serviceKey || normalizeEntity(c.serviceEntity) === serviceKey;
+function serviceMatch(c, service) {
+  const candidates = [c.entity, c.serviceEntity].filter(Boolean);
+  let sawAlias = false;
+  for (const candidate of candidates) {
+    const match = entityMatch(candidate, service.entity);
+    if (match === "exact") return "exact";
+    if (match === "alias") sawAlias = true;
+  }
+  return sawAlias ? "alias" : null;
+}
+
+function bestEntityLeg(claims, matchOf) {
+  return claims
+    .map((claim) => ({ claim, match: matchOf(claim) }))
+    .filter((entry) => entry.match)
+    .sort((a, b) => (a.match === b.match ? 0 : a.match === "exact" ? -1 : 1))[0] || null;
 }
 
 // Dependency / service-window chain. The full B shape produces an
@@ -607,41 +763,57 @@ function checkDependencyGaps(usable) {
   for (const setup of setups) {
     const s = claimSemantics(setup);
     const deadline = s.setupDeadline;
-    const locationKey = resolveLocationKey(setup, usable);
-    const serviceKey = serviceKeyForSetup(setup, usable);
-    const booking = usable.find(
-      (c) =>
+    const location = resolveLocation(setup, usable);
+    const service = resolveService(setup, usable);
+    const bookingEntry = bestEntityLeg(
+      usable.filter((c) =>
         c.type === "availability" && claimSemantics(c).booked &&
-        entityKeyOf(c) === locationKey && c.times.kind === "interval" &&
+        c.times.kind === "interval" &&
         datesCompatible(setup.times, c.times) &&
         c.times.start < deadline && c.times.end > deadline - 1
+      ),
+      (c) => entityMatch(c.entity, location.entity)
     );
-    const serviceWindow = usable.find(
-      (c) => c.type === "service_window" && claimSemantics(c).serviceWindow && sameService(c, serviceKey)
+    const serviceWindowEntry = bestEntityLeg(
+      usable.filter((c) => c.type === "service_window" && claimSemantics(c).serviceWindow),
+      (c) => serviceMatch(c, service)
     );
-    const noCoverage = usable.find(
-      (c) => c.type === "service_window" && claimSemantics(c).noOutsideCoverage && sameService(c, serviceKey)
+    const noCoverageEntry = bestEntityLeg(
+      usable.filter((c) => c.type === "service_window" && claimSemantics(c).noOutsideCoverage),
+      (c) => serviceMatch(c, service)
     );
-    const assumption = usable.find((c) => {
-      const cs = claimSemantics(c);
-      return c.type === "dependency" && cs.assumed &&
-        (entityKeyOf(c) === serviceKey || sameService(c, serviceKey) || /set up|setup|supplier|technician/i.test(c.quote));
-    });
+    const assumptionEntry = bestEntityLeg(
+      usable.filter((c) => c.type === "dependency" && claimSemantics(c).assumed),
+      (c) => serviceMatch(c, service) || entityMatch(c.entity, setup.entity) ||
+        (/set up|setup|supplier|technician/i.test(c.quote) ? "alias" : null)
+    );
+    const booking = bookingEntry?.claim || null;
+    const serviceWindow = serviceWindowEntry?.claim || null;
+    const noCoverage = noCoverageEntry?.claim || null;
+    const assumption = assumptionEntry?.claim || null;
     const decision = usable.find(
       (c) => c.type === "dependency" && claimSemantics(c).decisionDeadline != null
     );
-    const documented = usable.find((c) => {
-      const cs = claimSemantics(c);
-      return cs.documentedArrangement &&
-        (sameService(c, serviceKey) || entityKeyOf(c) === serviceKey || normalizeEntity(c.targetEntity) === locationKey);
-    });
-    if (documented) continue;
+    const documentedEntries = usable
+      .filter((c) => claimSemantics(c).documentedArrangement)
+      .map((claim) => ({
+        claim,
+        match: serviceMatch(claim, service) || entityMatch(claim.entity, service.entity) ||
+          entityMatch(claim.targetEntity, location.entity),
+      }))
+      .filter((entry) => entry.match);
+    const documentedExact = documentedEntries.find((entry) => entry.match === "exact");
+    if (documentedExact) continue;
+    const documentedAlias = documentedEntries.find((entry) => entry.match === "alias") || null;
 
     const missing = [];
     if (!booking) missing.push("room booking / availability for the setup location");
     if (!serviceWindow) missing.push("contracted service window for the equipment");
     if (!noCoverage) missing.push("whether call-out outside the service window is booked");
     if (!assumption) missing.push("the plan's stated basis for the setup arrangement");
+    if (documentedAlias) {
+      missing.push("confirmation that the documented arrangement under a differing entity name covers this setup");
+    }
     const leadTime = setup.leadTimeMinutes ?? s.leadTimeMinutes ?? null;
     if (leadTime == null) missing.push("setup duration (lead time)");
 
@@ -651,6 +823,7 @@ function checkDependencyGaps(usable) {
       serviceWindow && serviceWindow.claimId,
       noCoverage && noCoverage.claimId,
       assumption && assumption.claimId,
+      documentedAlias && documentedAlias.claim.claimId,
       decision && decision.claimId,
     ]);
     const windows = {
@@ -660,12 +833,31 @@ function checkDependencyGaps(usable) {
       serviceWindow: serviceWindow ? intervalText(serviceWindow.times) : null,
       leadTimeMinutes: leadTime,
     };
+    const legMatches = [
+      location.match,
+      service.match,
+      bookingEntry?.match,
+      serviceWindowEntry?.match,
+      noCoverageEntry?.match,
+      assumptionEntry?.match,
+      documentedAlias?.match,
+    ].filter(Boolean);
+    const entityMatchStrength = legMatches.includes("alias") ? "alias" : "exact";
+    const entityNames = [
+      ...location.names,
+      ...service.names,
+      booking?.entity,
+      serviceWindow?.entity,
+      noCoverage?.entity,
+      assumption?.entity,
+      documentedAlias?.claim.entity,
+    ].filter(Boolean);
 
-    if (booking && serviceWindow && noCoverage && assumption) {
+    if (booking && serviceWindow && noCoverage && assumption && !documentedAlias) {
       const beforeBooking = decision && claimSemantics(decision).decisionDeadline < booking.times.start
         ? `The location's allocation before ${fmtTime(booking.times.start)} is undocumented; `
         : "";
-      findings.push({
+      findings.push(capFindingForEntityMatch({
         kind: "dependency_evidence_gap",
         type: "evidence_gap",
         entity: serviceWindow.entity,
@@ -680,9 +872,9 @@ function checkDependencyGaps(usable) {
           `service window is ${intervalText(serviceWindow.times)}, and no call-out ` +
           `outside those hours is booked. The plan's basis is an assumption` +
           (leadTime == null ? ", and the setup duration is not documented." : "."),
-      });
-    } else if (booking || serviceWindow || noCoverage || assumption) {
-      findings.push({
+      }, entityMatchStrength, entityNames));
+    } else if (booking || serviceWindow || noCoverage || assumption || documentedAlias) {
+      findings.push(capFindingForEntityMatch({
         kind: "dependency_chain_incomplete",
         type: "needs_human_judgement",
         entity: setup.entity,
@@ -693,7 +885,7 @@ function checkDependencyGaps(usable) {
         detail:
           "The dependency chain is incomplete in the extracted claims, so no " +
           "confirmed conflict or evidence gap is claimed. Missing: " + missing.join("; ") + ".",
-      });
+      }, entityMatchStrength, entityNames));
     }
   }
   return findings;
@@ -712,12 +904,15 @@ function checkAccessPromiseConflicts(usable) {
   );
   for (const promise of promises) {
     for (const rule of locked) {
-      if (entityKeyOf(promise) !== entityKeyOf(rule)) continue;
-      const onlyAccess = usable.find(
-        (c) => claimSemantics(c).onlyAccess && entityKeyOf(c) === entityKeyOf(promise)
+      const pairMatch = entityMatch(promise.entity, rule.entity);
+      if (!pairMatch) continue;
+      const onlyAccessEntry = bestEntityLeg(
+        usable.filter((c) => claimSemantics(c).onlyAccess),
+        (c) => entityMatch(c.entity, promise.entity)
       );
+      const onlyAccess = onlyAccessEntry?.claim || null;
       const deliveryElsewhere = usable.find(
-        (c) => /deliver/i.test(c.quote) && entityKeyOf(c) !== entityKeyOf(promise)
+        (c) => /deliver/i.test(c.quote) && !entityMatch(c.entity, promise.entity)
       );
       const evidence = uniqueIds([
         promise.claimId, rule.claimId,
@@ -735,8 +930,10 @@ function checkAccessPromiseConflicts(usable) {
       const ruleText = deliveryException
         ? "locked except during scheduled deliveries"
         : "kept locked by default";
+      const match = combineEntityMatches([pairMatch, onlyAccessEntry?.match || "exact"]);
+      const names = [promise.entity, rule.entity, onlyAccess?.entity].filter(Boolean);
       if (onlyAccess) {
-        findings.push({
+        findings.push(capFindingForEntityMatch({
           kind: "access_promise_conflict",
           type: "confirmed_conflict",
           entity: promise.entity,
@@ -749,11 +946,11 @@ function checkAccessPromiseConflicts(usable) {
               ? ` A delivery exception opens it only for that delivery, not throughout` +
                 (deliveryElsewhere ? `, and the documented deliveries are routed elsewhere.` : `.`)
               : ` Nothing in the extracted claims opens it for the promised access.`) +
-            ` The documents state there is no alternative step-free entrance.`,
+            ` No alternative step-free entrance is documented.`,
           windows: { promised: promisedSpan, rule: ruleText },
-        });
+        }, match, names));
       } else {
-        findings.push({
+        findings.push(capFindingForEntityMatch({
           kind: "access_promise_chain_incomplete",
           type: "needs_human_judgement",
           entity: promise.entity,
@@ -764,7 +961,7 @@ function checkAccessPromiseConflicts(usable) {
             "An open-throughout promise and a locked-by-default rule were both extracted, " +
             "but whether an alternative step-free entrance exists is not in the extracted " +
             "claims, so no confirmed conflict is claimed.",
-        });
+        }, match, names));
       }
     }
   }
@@ -779,17 +976,29 @@ function checkAccessOperabilityGaps(usable) {
   const findings = [];
   const keyHolders = usable.filter((c) => claimSemantics(c).keyHolder);
   const seenBase = new Set();
+  const stripKey = (entity) => normalizeEntity(entity).replace(/\bkey\b/g, "").trim().replace(/\s+/g, " ");
   for (const holder of keyHolders) {
-    const baseKey = entityKeyOf(holder).replace(/\bkey\b/g, "").trim().replace(/\s+/g, " ");
-    if (seenBase.has(baseKey)) continue;
+    const baseEntity = stripKey(holder.entity);
+    const baseKey = entityAliasKey(baseEntity);
+    if (!baseKey || seenBase.has(baseKey)) continue;
     seenBase.add(baseKey);
-    const sameBase = (c) => {
-      const k = entityKeyOf(c).replace(/\bkey\b/g, "").trim().replace(/\s+/g, " ");
-      return k === baseKey || normalizeEntity(c.quote).includes(baseKey);
+    const sameBaseMatch = (c) => {
+      const candidate = stripKey(c.entity);
+      const byEntity = entityMatch(candidate, baseEntity);
+      if (byEntity) return byEntity;
+      return quoteContainsEntity(c.quote, baseEntity) ? "exact" : null;
     };
-    const namedMissing = usable.find((c) => claimSemantics(c).namedPersonMissing && sameBase(c));
+    const namedMissingEntry = bestEntityLeg(
+      usable.filter((c) => claimSemantics(c).namedPersonMissing),
+      sameBaseMatch
+    );
+    const namedMissing = namedMissingEntry?.claim || null;
     const noKeyRole = usable.find((c) => claimSemantics(c).noKeyRole);
-    const verification = usable.find((c) => claimSemantics(c).verificationOutstanding && sameBase(c));
+    const verificationEntry = bestEntityLeg(
+      usable.filter((c) => claimSemantics(c).verificationOutstanding),
+      sameBaseMatch
+    );
+    const verification = verificationEntry?.claim || null;
     const evidence = uniqueIds([
       holder.claimId,
       namedMissing && namedMissing.claimId,
@@ -801,8 +1010,10 @@ function checkAccessOperabilityGaps(usable) {
     if (!noKeyRole) missing.push("whether the people directing visitors hold keys");
     missing.push("a documented instruction to unlock the entrance for visitor access");
     if (!verification) missing.push("on-site verification that the route is usable end to end");
+    const match = [namedMissingEntry?.match, verificationEntry?.match].includes("alias") ? "alias" : "exact";
+    const names = [holder.entity, namedMissing?.entity, verification?.entity].filter(Boolean);
     if (namedMissing && noKeyRole) {
-      findings.push({
+      findings.push(capFindingForEntityMatch({
         kind: "access_operability_gap",
         type: "evidence_gap",
         entity: holder.entity,
@@ -814,9 +1025,9 @@ function checkAccessOperabilityGaps(usable) {
           `by an unnamed role, the task to record a named person is still open, and the ` +
           `documented visitor-facing role holds no keys` +
           (verification ? `; the route's on-site verification is also outstanding.` : `.`),
-      });
+      }, match, names));
     } else if (namedMissing || noKeyRole) {
-      findings.push({
+      findings.push(capFindingForEntityMatch({
         kind: "access_operability_chain_incomplete",
         type: "needs_human_judgement",
         entity: holder.entity,
@@ -826,7 +1037,7 @@ function checkAccessOperabilityGaps(usable) {
         detail:
           "The key-holding chain is incomplete in the extracted claims, so no evidence " +
           "gap is claimed. Missing: " + missing.join("; ") + ".",
-      });
+      }, match, names));
     }
   }
   return findings;
@@ -911,7 +1122,7 @@ function runChecks(claims) {
   const findings = [...specific, ...checkGenericOverlaps(usable, specific)];
   const seen = new Set();
   const deduped = findings.filter((f) => {
-    const key = `${f.kind || f.type}|${f.type}|${normalizeEntity(f.entity)}|${f.overlap}|${[...f.evidence].sort().join(",")}`;
+    const key = `${f.kind || f.type}|${f.type}|${entityAliasKey(f.entity)}|${f.entityMatch || "exact"}|${f.overlap}|${[...f.evidence].sort().join(",")}`;
     if (seen.has(key)) return false;
     seen.add(key);
     return true;
@@ -1000,6 +1211,52 @@ function findingContentHash(card) {
   return sha256Hex(`${card.entity}\n${card.overlap}\n${ev}`);
 }
 
+// The approval token binds not only the finding but the exact remediation
+// issue text the human approved. JSON array encoding avoids delimiter
+// ambiguity between project, summary and description.
+function remediationIssueTextHash({ projectKey, summary, description } = {}) {
+  return sha256Hex(JSON.stringify([
+    String(projectKey || ""),
+    String(summary || ""),
+    String(description || ""),
+  ]));
+}
+
+// Action logs are operational metadata only. Customer document text, claim
+// JSON, verbatim quotes, issue text and approval tokens must never enter
+// Forge logs. This allowlist returns identifiers needed to correlate a run
+// plus counts/status; every other input is dropped by construction.
+function summarizeActionPayloadForLog(payload) {
+  const inputs = {
+    ...(payload && typeof payload === "object" ? payload : {}),
+    ...(payload?.inputs && typeof payload.inputs === "object" ? payload.inputs : {}),
+  };
+  const summary = {};
+  for (const field of ["runId", "recheckRunId", "findingId"]) {
+    const value = inputs[field];
+    if (typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(value)) {
+      summary[field] = value;
+    }
+  }
+  if (typeof inputs.status === "string" && /^[a-z][a-z_]{0,31}$/.test(inputs.status)) {
+    summary.status = inputs.status;
+  }
+  const counts = {};
+  if (typeof inputs.claimsJson === "string") {
+    try {
+      const parsed = JSON.parse(inputs.claimsJson);
+      if (Array.isArray(parsed)) counts.claims = parsed.length;
+    } catch {
+      counts.claimsJsonInvalid = 1;
+    }
+  }
+  for (const field of ["claims", "docIds", "pageIds", "issueKeys", "pages", "issues", "documents"]) {
+    if (Array.isArray(inputs[field])) counts[field] = inputs[field].length;
+  }
+  if (Object.keys(counts).length) summary.counts = counts;
+  return summary;
+}
+
 const CONTRADICTION_TYPES = [
   "confirmed_conflict",
   "unconfirmed_overlap",
@@ -1031,6 +1288,168 @@ function findingStillHolds(freshCards, card) {
   });
 }
 
+
+const RECHECK_RELATED_TYPES = new Set([...CONTRADICTION_TYPES, "unknown"]);
+
+function recheckWindowOverlaps(card, fresh) {
+  const originalWindow = parseWindowText(card.overlap);
+  const freshWindow = parseWindowText(fresh.overlap);
+  if (!originalWindow || !freshWindow) return fresh.overlap === card.overlap;
+  return freshWindow.start < originalWindow.end && originalWindow.start < freshWindow.end;
+}
+
+function missingRecheckEvidenceLegs(card, freshClaims) {
+  const missing = [];
+  const related = (claim) => Boolean(claimEntityMatch(claim, card.entity));
+  const has = (predicate) => freshClaims.some((claim) => related(claim) && predicate(claim, claimSemantics(claim)));
+  const hasAny = (predicate) => freshClaims.some((claim) => predicate(claim, claimSemantics(claim)));
+
+  // Every document that supplied original evidence must still contribute at
+  // least one accepted claim in the fresh run. Coverage accounting catches
+  // wholly unextracted documents; this catches an original evidence source
+  // silently dropping out of the extracted claim set.
+  const evidenceDocs = [...new Set((card.evidence || []).map((e) => e.docTitle).filter(Boolean))];
+  if (!evidenceDocs.length) {
+    missing.push("the original finding evidence inventory");
+  } else {
+    for (const docTitle of evidenceDocs) {
+      if (!freshClaims.some((claim) => claim.docTitle === docTitle)) {
+        missing.push(`accepted claims from original evidence document "${docTitle}"`);
+      }
+    }
+  }
+
+  switch (card.kind) {
+    case "audience_overlap":
+      if (!has((c) => c.audience === "public")) missing.push("the public-admission claim for the entity");
+      if (!has((c) => c.audience === "staff_only")) missing.push("the staff-only use claim for the entity");
+      if (card.type === "confirmed_conflict" &&
+          !has((c) => c.type === "access_rule" && c.rule?.polarity === "prohibited_until")) {
+        missing.push("the prohibiting access-rule claim for the entity");
+      }
+      break;
+    case "booked_space_conflict":
+      if (!hasAny((c, sem) => ["time_use", "public_promise", "dependency"].includes(c.type) &&
+          (sem.scheduledStart || sem.setupDeadline != null))) {
+        missing.push("the scheduled-use claim");
+      }
+      if (!has((c) => c.type === "availability")) missing.push("the availability/booking claim for the entity");
+      break;
+    case "dependency_evidence_gap":
+    case "dependency_chain_incomplete": {
+      const documented = hasAny((c, sem) => sem.documentedArrangement);
+      if (!hasAny((c, sem) => sem.setupDeadline != null || sem.setupRequired)) {
+        missing.push("the setup claim");
+      }
+      if (!hasAny((c) => c.type === "availability")) missing.push("the setup-location availability claim");
+      if (!hasAny((c, sem) => c.type === "service_window" && sem.serviceWindow)) {
+        missing.push("the contracted service-window claim");
+      }
+      if (!documented && !hasAny((c, sem) => c.type === "service_window" && sem.noOutsideCoverage)) {
+        missing.push("the out-of-hours call-out claim or a documented arrangement");
+      }
+      if (!documented && !hasAny((c, sem) => c.type === "dependency" && sem.assumed)) {
+        missing.push("the setup-arrangement basis claim or a documented arrangement");
+      }
+      break;
+    }
+    case "access_promise_conflict":
+    case "access_promise_chain_incomplete":
+      if (!has((c) => c.type === "public_promise")) missing.push("the public-promise claim for the entity");
+      if (!has((c) => c.type === "access_rule")) missing.push("the access-rule claim for the entity");
+      if (!has((c, sem) => sem.onlyAccess)) missing.push("the no-alternative access claim for the entity");
+      break;
+    case "access_operability_gap":
+    case "access_operability_chain_incomplete":
+      if (!hasAny((c, sem) => sem.keyHolder)) missing.push("the key-holder claim");
+      if (!hasAny((c, sem) => sem.namedPersonMissing || sem.noKeyRole)) {
+        missing.push("the named-holder / key-role claim");
+      }
+      break;
+    default:
+      // Unknown/legacy finding kinds cannot prove their evidence legs from
+      // absence alone. The original-document check above is the minimum;
+      // at least one fresh claim must still concern the entity.
+      if (!freshClaims.some(related)) missing.push("any fresh claim for the entity");
+      break;
+  }
+  return [...new Set(missing)];
+}
+
+// Recheck is intentionally stricter than "the same finding did not recur".
+// Extraction variance can make a real finding disappear or degrade to a
+// needs-human/unknown shape; neither is evidence that the source was fixed.
+// pending_close requires complete coverage, no related finding for the
+// entity in any shape, and the original evidence legs still represented in
+// the fresh claim set.
+function assessFindingRecheck({ freshCards, card, freshClaims, coverage } = {}) {
+  const problems = [];
+  if (!card) return { state: "needs_recheck", reasons: ["the original finding is missing"] };
+  if (!Array.isArray(freshCards)) problems.push("the fresh review findings are missing");
+  if (!Array.isArray(freshClaims)) problems.push("the fresh review claims are missing");
+  if (!coverage) {
+    problems.push("the fresh review coverage is missing");
+  } else {
+    if (coverage.coverageStatus && coverage.coverageStatus !== "complete") {
+      problems.push("the fresh review coverage is incomplete");
+    }
+    if ((coverage.coverageReasons || []).length) {
+      problems.push(`the fresh review coverage is incomplete (${coverage.coverageReasons.join(", ")})`);
+    }
+    if (coverage.unknownGateFired) problems.push("the fresh review exceeded the unknown-share threshold");
+    if ((coverage.documentsWithNoClaims || []).length) {
+      problems.push("the fresh review extracted no accepted claims from at least one document");
+    }
+    if ((coverage.failedDocuments || 0) > 0) problems.push("the fresh review has failed document reads");
+  }
+  if (problems.length) return { state: "needs_recheck", reasons: [...new Set(problems)] };
+
+  const relatedFindings = freshCards
+    .map((fresh) => ({ fresh, match: entityMatch(fresh.entity, card.entity) }))
+    .filter(({ fresh, match }) => match && RECHECK_RELATED_TYPES.has(fresh.type));
+  const exactRecurrence = relatedFindings.find(({ fresh, match }) =>
+    match === "exact" &&
+    fresh.type === card.type &&
+    (!card.kind || !fresh.kind || fresh.kind === card.kind) &&
+    recheckWindowOverlaps(card, fresh)
+  );
+  if (exactRecurrence) {
+    return {
+      state: "open",
+      reasons: ["the fresh review reproduces the same finding for the entity"],
+      relatedFindingIds: [exactRecurrence.fresh.findingId].filter(Boolean),
+    };
+  }
+  if (relatedFindings.length) {
+    const shapes = [...new Set(relatedFindings.map(({ fresh, match }) =>
+      `${fresh.findingId || "a finding"} (${fresh.type}${match === "alias" ? ", alias entity name" : ""})`
+    ))];
+    return {
+      state: "needs_recheck",
+      reasons: [
+        `the fresh review still reports a related finding for the entity: ${shapes.join(", ")}; ` +
+        "a downgraded or differently shaped finding is not proof the contradiction is gone",
+      ],
+      relatedFindingIds: relatedFindings.map(({ fresh }) => fresh.findingId).filter(Boolean),
+    };
+  }
+
+  const missingLegs = missingRecheckEvidenceLegs(card, freshClaims);
+  if (missingLegs.length) {
+    return {
+      state: "needs_recheck",
+      reasons: [
+        `the fresh review does not reproduce the finding, but its evidence legs are incomplete: ${missingLegs.join("; ")}; ` +
+        "extraction absence is not proof the source was fixed",
+      ],
+      missingLegs,
+    };
+  }
+  return {
+    state: "pending_close",
+    reasons: ["complete fresh coverage, no related finding for the entity, and the original evidence legs are represented"],
+  };
+}
 
 // Deterministic safety net for the legs extractors most often drop:
 // contracted service hours and out-of-hours call-out terms. The model
@@ -1161,4 +1580,4 @@ function buildReviewReport({ coverageStatus, coverage, failures, findings }) {
   return lines.join("\n").trim();
 }
 
-export { chunkText, verifyQuote, parseTimes, parseDate, datesCompatible, parseAudience, parseAccessRule, parseActivities, parseClaimSemantics, parseDurationMinutes, normalizeEntity, buildClaim, runChecks, fmtTime, decodeEntities, isUnknownClaim, applyUnknownGate, UNKNOWN_THRESHOLD, sha256Hex, findingContentHash, findingStillHolds, buildReviewReport, decisionTextFor, scanServiceWindowCandidates };
+export { chunkText, verifyQuote, parseTimes, parseDate, datesCompatible, parseAudience, parseAccessRule, parseActivities, parseClaimSemantics, parseDurationMinutes, normalizeEntity, buildClaim, runChecks, fmtTime, decodeEntities, isUnknownClaim, applyUnknownGate, UNKNOWN_THRESHOLD, sha256Hex, findingContentHash, findingStillHolds, assessFindingRecheck, remediationIssueTextHash, summarizeActionPayloadForLog, entityMatch, entityAliasKey, quoteContainsEntity, buildReviewReport, decisionTextFor, scanServiceWindowCandidates };

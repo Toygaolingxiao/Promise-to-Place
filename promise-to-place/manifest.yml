@@ -202,9 +202,11 @@ modules:
 
         9. Closing the loop on a finding, when the user wants a remediation
         issue: present the finding and the exact issue text, and only after
-        the user approves, call issue-approval-token for that finding, then
-        create-remediation-issue with the same runId, the findingId and the
-        approvalToken. If the token is refused because the finding changed,
+        the user approves, call issue-approval-token for that finding with
+        the exact project key, summary and description, then
+        create-remediation-issue with the same runId, findingId,
+        approvalToken and identical issue text. If the token is refused
+        because the finding or issue text changed,
         show the current finding and ask again — never retry around it.
         After the sources have been edited, run a fresh review over ALL
         the same documents, call run-checks on it, and only then call
@@ -276,9 +278,10 @@ modules:
       function: createRemediationIssue
       actionVerb: CREATE
       description: >
-        Creates a Jira Task for an approved remediation. Only call this after
-        the user has explicitly confirmed the exact project key, summary and
-        description in the conversation.
+        Creates a Jira Task for an approved remediation. Only call after the
+        user explicitly confirms the exact project key, summary and
+        description. With an approval token, the text must match the
+        token-bound text exactly; changed text is refused.
       inputs:
         projectKey:
           title: Project key
@@ -451,8 +454,9 @@ modules:
       actionVerb: CREATE
       description: >
         Issues a one-time approval token bound to a finding's current
-        content. Call only after the user approves a remediation issue
-        for the finding; pass the token to create-remediation-issue.
+        content and the exact remediation project key, summary and
+        description. Call only after the user approves that exact text;
+        pass the token and identical text to create-remediation-issue.
       inputs:
         runId:
           title: Run ID
@@ -466,6 +470,24 @@ modules:
           required: true
           description: |
             "The finding to bind the approval to, for example F-1"
+        projectKey:
+          title: Project key
+          type: string
+          required: true
+          description: |
+            "The exact Jira project key in the remediation issue text the user approved, for example PTP"
+        summary:
+          title: Summary
+          type: string
+          required: true
+          description: |
+            "The exact summary (title) of the remediation issue the user approved"
+        description:
+          title: Description
+          type: string
+          required: true
+          description: |
+            "The exact description of the remediation issue the user approved, as plain text"
     - key: recheck-finding
       name: Re-check a finding against a fresh review
       function: recheckFinding
