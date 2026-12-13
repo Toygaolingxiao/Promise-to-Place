@@ -88,11 +88,67 @@ Reads run as the invoking user (asUser), isolated per site × account. The demo 
 
 ## Media gallery — shot list
 
-1. The F-1 evidence card in Rovo (confirmed conflict, five verbatim quotes).
-2. The coverage statement: COMPLETE, seven documents listed with versions.
-3. The remediation issue created from the approved finding (PTP project).
-4. The re-check result: finding in *pending close*, then *closed* after confirmation.
-5. The over-unknown gate firing: an *incomplete* review with a downgraded finding.
+Capture all eight images on the live app with the synthetic Harbor Lights
+data. The owner must take the screenshots on a real site after the final
+deployment; do not mock, composite findings from different runs, or reuse a
+screenshot whose labels no longer match the shipped build. Crop out browser
+chrome and unrelated site navigation, but keep the product context, coverage
+state, finding IDs and labels legible.
+
+1. **Evidence-board hero — verdict and timeline in one frame.**
+   Crop: the coverage lede, the F-1 confirmed-conflict heading, the red
+   13:00–13:30 overlap segment and the first verbatim evidence quote in a
+   single board view; keep the EN/JA toggle visible only if it does not
+   crowd the finding.
+   Caption draft: "Coverage, verdict, verbatim evidence and the conflicting
+   half hour — one evidence board, no paraphrase."
+2. **Timeline close-up — where the promise and the booking collide.**
+   Crop: the full 12:00 / 13:00 / 14:00 axis, the staff-only sound-check
+   bar, the public-admission marker and the labelled overlap bracket; do
+   not crop away either end of the interval.
+   Caption draft: "The Main Hall is promised to the public at 13:00 while
+   the staff-only sound check runs to 13:30."
+3. **Rovo report — F-1 with its evidence.**
+   Crop: the finding inventory, report heading and coverage line, the F-1
+   heading and all five verbatim quotes; exclude any agent prose after the
+   report so the server-rendered record is what judges read.
+   Caption draft: "The agent presents the server report first: five exact
+   quotes, each traceable to its source document and version."
+4. **Scenario B — confirmed conflict and evidence gap, kept separate.**
+   Crop: one board or report view showing both finding headings and labels,
+   plus the room-booking, contracted-hours and no-call-out evidence that
+   separates what is proven from what is merely unarranged.
+   Caption draft: "A room booked until 16:00 is a confirmed conflict; no
+   booked setup window is a different verdict — an evidence gap."
+5. **Scenario C — the step-free promise cancelled by operations.**
+   Crop: the access-conflict heading and the paired public-promise /
+   locked-entrance evidence; include the operability gap only if it fits
+   without shrinking the quotes below readability.
+   Caption draft: "The programme promises a step-free route throughout;
+   the security manual keeps the only step-free entrance locked."
+6. **Closure before and after — Done is not closed.**
+   Crop: the same finding in *pending close* and then *closed*, with its
+   remediation issue key and closure state visible in both panels; label
+   the sequence plainly and use captures from the same run.
+   Caption draft: "A Done issue does not close a finding. The sources must
+   change, a re-check must pass, and a human must confirm."
+7. **Incomplete by design — the unknown gate fires.**
+   Crop: the INCOMPLETE heading, the coverage line with the unknown share,
+   and the downgraded unconfirmed finding label; never crop the image so it
+   reads as a confirmed result.
+   Caption draft: "When too much cannot be classified, the review says
+   incomplete and downgrades the finding instead of guessing."
+8. **Seed path — reproduce the demo on a fresh site.**
+   Crop: the seed result showing created/skipped counts, returned page IDs
+   and issue keys, and the next review scope; remove personal site details
+   that judges do not need.
+   Caption draft: "Judges can seed the same synthetic festival into their
+   own space and project, then run the review themselves."
+
+Do not use the former coverage shot claiming that seven documents are listed
+with versions: the current report and board show coverage counts, not a
+document/version list. Reconsider that image only after a coverage document
+list has shipped and been live-verified.
 
 ## Owner checklist before submitting
 
