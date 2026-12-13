@@ -250,7 +250,24 @@ export async function createRemediationIssue(payload) {
 // per site x Atlassian accountId (POC (b): the engine keeps its own
 // registry keys; no keyspace scans).
 // ---------------------------------------------------------------------------
-import { chunkText, buildClaim, runChecks as coreRunChecks, decodeEntities, applyUnknownGate, sha256Hex, findingContentHash, assessFindingRecheck, remediationIssueTextHash, summarizeActionPayloadForLog, buildReviewReport, normalizeEntity, scanServiceWindowCandidates } from "./core.js";
+import { chunkText, buildClaim, runChecks as coreRunChecks, decodeEntities, applyUnknownGate, sha256Hex, findingContentHash, findingStillHolds, assessFindingRecheck, remediationIssueTextHash, summarizeActionPayloadForLog, buildReviewReport, normalizeEntity, scanServiceWindowCandidates } from "./core.js";
+import {
+  MAX_SCOPE_DOCUMENTS,
+  SCOPE_SEARCH_PAGE_SIZE,
+  assessExpectedScope,
+  buildConfluenceCql,
+  buildJiraJql,
+  insertExpectedScopeReport,
+  mapWithConcurrency,
+  mergeExpectedDocuments,
+  mergeScopeFailures,
+  normalizeClaimBatches,
+  parseConfluenceSearchPage,
+  parseJiraSearchPage,
+  parseJsonArrayInput,
+  validateExplicitScopeIds,
+  uniqueStrings,
+} from "./scope.js";
 
 function ctxOf(payload) {
   const c = (payload && payload.context) || {};
@@ -491,6 +508,7 @@ export async function startReviewRun(payload) {
     runId, label, accountId, cloudId,
     createdAt: new Date().toISOString(),
     docIds: [], failures: [], rejectedClaims: [], duplicateClaims: 0,
+    expectedDocIds: [], expectedDocuments: [], scopeFailures: [],
   };
   await kvs.set(`${runPrefix(payload)}:run:${runId}`, run);
   await updateRunIndex(payload, {
@@ -500,21 +518,69 @@ export async function startReviewRun(payload) {
   return { status: "ok", runId, label };
 }
 
-async function storeDoc(payload, run, doc) {
-  await kvs.set(`${runPrefix(payload)}:run:${run.runId}:doc:${doc.docId}`, doc);
-  if (!run.docIds.includes(doc.docId)) run.docIds.push(doc.docId);
-  run.failures = (run.failures || []).filter(
-    (f) => !(f.kind === doc.kind && String(f.ref) === String(doc.ref))
-  );
-  await kvs.set(`${runPrefix(payload)}:run:${run.runId}`, run);
+function docSummary(doc) {
   return {
     status: "ok",
     docId: doc.docId,
+    kind: doc.kind,
+    ref: doc.ref,
     title: doc.title,
     version: doc.version,
     chunks: doc.chunks.length,
     bodyChars: doc.text.length,
     chunkChars: doc.chunks.reduce((n, c) => n + c.text.length, 0),
+  };
+}
+
+async function saveRun(payload, run) {
+  await kvs.set(`${runPrefix(payload)}:run:${run.runId}`, run);
+}
+
+async function storeDoc(payload, run, doc, { save = true } = {}) {
+  await kvs.set(`${runPrefix(payload)}:run:${run.runId}:doc:${doc.docId}`, doc);
+  if (!run.docIds.includes(doc.docId)) run.docIds.push(doc.docId);
+  run.failures = (run.failures || []).filter(
+    (f) => !(f.kind === doc.kind && String(f.ref) === String(doc.ref))
+  );
+  if (save) await saveRun(payload, run);
+  return docSummary(doc);
+}
+
+function recordIngestFailure(run, failure) {
+  run.failures = (run.failures || []).filter(
+    (f) => !(f.kind === failure.kind && String(f.ref) === String(failure.ref))
+  );
+  run.failures.push(failure);
+}
+
+async function fetchConfluenceDoc(client, pageId) {
+  const res = await client.requestConfluence(
+    route`/wiki/api/v2/pages/${pageId}?body-format=storage`
+  );
+  if (!res.ok) {
+    const detail = `Reading Confluence page ${pageId} failed with HTTP ${res.status}.`;
+    return {
+      ok: false,
+      httpStatus: res.status,
+      failure: { kind: "page", ref: String(pageId), detail },
+      detail,
+    };
+  }
+  const page = await res.json();
+  const { text, chunks } = chunkHtml(page.body?.storage?.value || "");
+  const docVersion = (text.match(/Version:\s*(v[\d.]+)/i) || [])[1];
+  return {
+    ok: true,
+    doc: {
+      docId: `page-${page.id}`,
+      kind: "page",
+      ref: String(page.id),
+      title: page.title,
+      version: docVersion || (page.version?.number ? `page v${page.version.number}` : null),
+      docStatus: "current",
+      text,
+      chunks,
+    },
   };
 }
 
@@ -529,29 +595,48 @@ async function ingestConfluencePageImpl(client, payload) {
   const run = await loadRun(payload, runId);
   if (!run) return { status: "error", detail: `Unknown run ${runId}. Start a run first.` };
   if (!pageId) return { status: "error", detail: "No pageId input was provided." };
-  const res = await client.requestConfluence(
-    route`/wiki/api/v2/pages/${pageId}?body-format=storage`
-  );
-  if (!res.ok) {
-    const detail = `Reading Confluence page ${pageId} failed with HTTP ${res.status}.`;
-    run.failures = (run.failures || []).filter((f) => !(f.kind === "page" && String(f.ref) === String(pageId)));
-    run.failures.push({ kind: "page", ref: String(pageId), detail });
-    await kvs.set(`${runPrefix(payload)}:run:${runId}`, run);
-    return { status: "error", httpStatus: res.status, detail };
+  const fetched = await fetchConfluenceDoc(client, pageId);
+  if (!fetched.ok) {
+    recordIngestFailure(run, fetched.failure);
+    await saveRun(payload, run);
+    return { status: "error", httpStatus: fetched.httpStatus, detail: fetched.detail };
   }
-  const page = await res.json();
-  const { text, chunks } = chunkHtml(page.body?.storage?.value || "");
-  const docVersion = (text.match(/Version:\s*(v[\d.]+)/i) || [])[1];
-  return storeDoc(payload, run, {
-    docId: `page-${page.id}`,
-    kind: "page",
-    ref: String(page.id),
-    title: page.title,
-    version: docVersion || (page.version?.number ? `page v${page.version.number}` : null),
-    docStatus: "current",
-    text,
-    chunks,
-  });
+  return storeDoc(payload, run, fetched.doc);
+}
+
+async function fetchJiraDoc(client, issueKey) {
+  const res = await client.requestJira(route`/rest/api/3/issue/${issueKey}`);
+  if (!res.ok) {
+    const detail = `Reading Jira issue ${issueKey} failed with HTTP ${res.status}.`;
+    return {
+      ok: false,
+      httpStatus: res.status,
+      failure: { kind: "issue", ref: String(issueKey), detail },
+      detail,
+    };
+  }
+  const issue = await res.json();
+  const desc = adfToText(issue.fields?.description).trim();
+  const text = [
+    `Summary: ${issue.fields?.summary ?? ""}`,
+    `Status: ${issue.fields?.status?.name ?? ""}`,
+    `Type: ${issue.fields?.issuetype?.name ?? ""}`,
+    desc ? `Description: ${desc}` : "",
+  ].filter(Boolean).join("\n");
+  const chunks = chunkText(text);
+  return {
+    ok: true,
+    doc: {
+      docId: `issue-${issue.key}`,
+      kind: "issue",
+      ref: issue.key,
+      title: `${issue.key} — ${issue.fields?.summary ?? ""}`,
+      version: null,
+      docStatus: "current",
+      text,
+      chunks,
+    },
+  };
 }
 
 export async function ingestJiraIssue(payload) {
@@ -565,33 +650,271 @@ async function ingestJiraIssueImpl(client, payload) {
   const run = await loadRun(payload, runId);
   if (!run) return { status: "error", detail: `Unknown run ${runId}. Start a run first.` };
   if (!issueKey) return { status: "error", detail: "No issueKey input was provided." };
-  const res = await client.requestJira(route`/rest/api/3/issue/${issueKey}`);
-  if (!res.ok) {
-    const detail = `Reading Jira issue ${issueKey} failed with HTTP ${res.status}.`;
-    run.failures = (run.failures || []).filter((f) => !(f.kind === "issue" && String(f.ref) === String(issueKey)));
-    run.failures.push({ kind: "issue", ref: String(issueKey), detail });
-    await kvs.set(`${runPrefix(payload)}:run:${runId}`, run);
-    return { status: "error", httpStatus: res.status, detail };
+  const fetched = await fetchJiraDoc(client, issueKey);
+  if (!fetched.ok) {
+    recordIngestFailure(run, fetched.failure);
+    await saveRun(payload, run);
+    return { status: "error", httpStatus: fetched.httpStatus, detail: fetched.detail };
   }
-  const issue = await res.json();
-  const desc = adfToText(issue.fields?.description).trim();
-  const text = [
-    `Summary: ${issue.fields?.summary ?? ""}`,
-    `Status: ${issue.fields?.status?.name ?? ""}`,
-    `Type: ${issue.fields?.issuetype?.name ?? ""}`,
-    desc ? `Description: ${desc}` : "",
-  ].filter(Boolean).join("\n");
-  const chunks = chunkText(text);
-  return storeDoc(payload, run, {
-    docId: `issue-${issue.key}`,
-    kind: "issue",
-    ref: issue.key,
-    title: `${issue.key} — ${issue.fields?.summary ?? ""}`,
-    version: null,
-    docStatus: "current",
-    text,
-    chunks,
+  return storeDoc(payload, run, fetched.doc);
+}
+
+// ---------------------------------------------------------------------------
+// Batch scope ingest: discover the expected documents first (Confluence CQL
+// search by space key and/or Jira JQL by project key, plus explicit IDs),
+// persist expectedDocIds BEFORE reading bodies, then ingest every expected
+// document in this one action. Discovery or per-document failures are
+// recorded on the run, so coverage can never silently shrink to whatever
+// happened to be ingested.
+// ---------------------------------------------------------------------------
+async function discoverConfluenceScope(client, spaceKey, titlePrefix) {
+  const built = buildConfluenceCql(spaceKey, titlePrefix);
+  if (!built.ok) return { documents: [], failures: [{ kind: "scope", source: "confluence-space", ref: String(spaceKey), detail: built.detail }] };
+  const documents = [];
+  const failures = [];
+  let cursor = null;
+  for (let page = 0; page < 10; page += 1) {
+    const res = cursor
+      ? await client.requestConfluence(
+          route`/wiki/rest/api/search?cql=${built.cql}&limit=${SCOPE_SEARCH_PAGE_SIZE}&cursor=${cursor}`
+        )
+      : await client.requestConfluence(
+          route`/wiki/rest/api/search?cql=${built.cql}&limit=${SCOPE_SEARCH_PAGE_SIZE}`
+        );
+    if (!res.ok) {
+      failures.push({
+        kind: "scope",
+        source: "confluence-space",
+        ref: String(spaceKey),
+        detail: `Searching Confluence space ${spaceKey} failed with HTTP ${res.status}; the expected page scope is unknown.`,
+      });
+      break;
+    }
+    const parsed = parseConfluenceSearchPage(await res.json(), { spaceKey, titlePrefix });
+    documents.push(...parsed.documents);
+    if (!parsed.hasNext) break;
+    if (!parsed.nextCursor) {
+      failures.push({
+        kind: "scope",
+        source: "confluence-space",
+        ref: String(spaceKey),
+        detail: `Searching Confluence space ${spaceKey} returned a next page without a usable cursor; the expected page scope may be truncated.`,
+      });
+      break;
+    }
+    if (documents.length >= MAX_SCOPE_DOCUMENTS) {
+      failures.push({
+        kind: "scope",
+        source: "confluence-space",
+        ref: String(spaceKey),
+        detail: `Confluence space ${spaceKey} scope exceeds ${MAX_SCOPE_DOCUMENTS} documents; only the first ${MAX_SCOPE_DOCUMENTS} discovered pages are expected and the review is incomplete. Narrow the scope with pageTitlePrefix or explicit pageIdsJson.`,
+      });
+      break;
+    }
+    cursor = parsed.nextCursor;
+    if (page === 9) {
+      failures.push({
+        kind: "scope",
+        source: "confluence-space",
+        ref: String(spaceKey),
+        detail: `Searching Confluence space ${spaceKey} did not finish within 10 search pages; the expected page scope may be truncated.`,
+      });
+    }
+  }
+  return { documents: mergeExpectedDocuments([], documents).slice(0, MAX_SCOPE_DOCUMENTS), failures };
+}
+
+async function discoverJiraScope(client, projectKey, summaryPrefix) {
+  const built = buildJiraJql(projectKey, summaryPrefix);
+  if (!built.ok) return { documents: [], failures: [{ kind: "scope", source: "jira-project", ref: String(projectKey), detail: built.detail }] };
+  const documents = [];
+  const failures = [];
+  let nextPageToken = null;
+  for (let page = 0; page < 10; page += 1) {
+    const res = nextPageToken
+      ? await client.requestJira(
+          route`/rest/api/3/search/jql?jql=${built.jql}&fields=summary,status&maxResults=${SCOPE_SEARCH_PAGE_SIZE}&nextPageToken=${nextPageToken}`
+        )
+      : await client.requestJira(
+          route`/rest/api/3/search/jql?jql=${built.jql}&fields=summary,status&maxResults=${SCOPE_SEARCH_PAGE_SIZE}`
+        );
+    if (!res.ok) {
+      failures.push({
+        kind: "scope",
+        source: "jira-project",
+        ref: String(projectKey),
+        detail: `Searching Jira project ${projectKey} failed with HTTP ${res.status}; the expected issue scope is unknown.`,
+      });
+      break;
+    }
+    const parsed = parseJiraSearchPage(await res.json(), { summaryPrefix });
+    documents.push(...parsed.documents);
+    if (parsed.isLast) break;
+    if (documents.length >= MAX_SCOPE_DOCUMENTS) {
+      failures.push({
+        kind: "scope",
+        source: "jira-project",
+        ref: String(projectKey),
+        detail: `Jira project ${projectKey} scope exceeds ${MAX_SCOPE_DOCUMENTS} documents; only the first ${MAX_SCOPE_DOCUMENTS} discovered issues are expected and the review is incomplete. Narrow the scope with issueSummaryPrefix or explicit issueKeysJson.`,
+      });
+      break;
+    }
+    nextPageToken = parsed.nextPageToken;
+    if (page === 9) {
+      failures.push({
+        kind: "scope",
+        source: "jira-project",
+        ref: String(projectKey),
+        detail: `Searching Jira project ${projectKey} did not finish within 10 search pages; the expected issue scope may be truncated.`,
+      });
+    }
+  }
+  return { documents: mergeExpectedDocuments([], documents).slice(0, MAX_SCOPE_DOCUMENTS), failures };
+}
+
+export async function ingestScope(payload) {
+  logPayload("ingestScope", payload);
+  const runId = pickInput(payload, "runId");
+  const spaceKey = pickInput(payload, "spaceKey");
+  const projectKey = pickInput(payload, "projectKey");
+  const pageTitlePrefix = pickInput(payload, "pageTitlePrefix") || "";
+  const issueSummaryPrefix = pickInput(payload, "issueSummaryPrefix") || "";
+  const run = await loadRun(payload, runId);
+  if (!run) return { status: "error", detail: `Unknown run ${runId}. Start a run first.` };
+
+  const pageIds = parseJsonArrayInput(pickInput(payload, "pageIdsJson"), "pageIdsJson");
+  if (!pageIds.ok) return { status: "error", detail: pageIds.detail };
+  const issueKeys = parseJsonArrayInput(pickInput(payload, "issueKeysJson"), "issueKeysJson");
+  if (!issueKeys.ok) return { status: "error", detail: issueKeys.detail };
+  const explicit = validateExplicitScopeIds(pageIds.values, issueKeys.values);
+  if (!explicit.ok) return { status: "error", detail: explicit.detail };
+  if (!spaceKey && !projectKey && !pageIds.values.length && !issueKeys.values.length) {
+    return {
+      status: "error",
+      detail: "ingest-scope needs spaceKey, projectKey, pageIdsJson, or issueKeysJson.",
+    };
+  }
+
+  const client = api.asUser();
+  const discovered = [];
+  const scopeFailures = [];
+
+  for (const pageId of explicit.pageIds) {
+    discovered.push({ docId: `page-${pageId}`, kind: "page", ref: pageId, title: null });
+  }
+  for (const issueKey of explicit.issueKeys) {
+    discovered.push({ docId: `issue-${issueKey}`, kind: "issue", ref: issueKey, title: null });
+  }
+
+  if (spaceKey) {
+    const found = await discoverConfluenceScope(client, spaceKey, pageTitlePrefix);
+    discovered.push(...found.documents);
+    scopeFailures.push(...found.failures);
+    if (!found.documents.length && !found.failures.length) {
+      scopeFailures.push({
+        kind: "scope",
+        source: "confluence-space",
+        ref: String(spaceKey),
+        detail: `No Confluence pages matched space ${spaceKey}${pageTitlePrefix ? ` with title prefix "${pageTitlePrefix}"` : ""}; nothing was reviewed from that scope.`,
+      });
+    }
+  }
+  if (projectKey) {
+    const found = await discoverJiraScope(client, projectKey, issueSummaryPrefix);
+    discovered.push(...found.documents);
+    scopeFailures.push(...found.failures);
+    if (!found.documents.length && !found.failures.length) {
+      scopeFailures.push({
+        kind: "scope",
+        source: "jira-project",
+        ref: String(projectKey),
+        detail: `No Jira issues matched project ${projectKey}${issueSummaryPrefix ? ` with summary prefix "${issueSummaryPrefix}"` : ""}; nothing was reviewed from that scope.`,
+      });
+    }
+  }
+
+  let expectedDocuments = mergeExpectedDocuments(run.expectedDocuments || [], discovered);
+  if (expectedDocuments.length > MAX_SCOPE_DOCUMENTS) {
+    scopeFailures.push({
+      kind: "scope",
+      source: "combined-scope",
+      ref: runId,
+      detail: `Combined expected scope exceeds ${MAX_SCOPE_DOCUMENTS} documents; only the first ${MAX_SCOPE_DOCUMENTS} are expected and the review is incomplete. Narrow the scope before treating it as complete.`,
+    });
+    expectedDocuments = expectedDocuments.slice(0, MAX_SCOPE_DOCUMENTS);
+  }
+  run.expectedDocuments = expectedDocuments;
+  run.expectedDocIds = expectedDocuments.map((d) => d.docId);
+  const attemptedScopeSelectors = [
+    ...(spaceKey ? [{ source: "confluence-space", ref: String(spaceKey) }] : []),
+    ...(projectKey ? [{ source: "jira-project", ref: String(projectKey) }] : []),
+  ];
+  run.scopeFailures = mergeScopeFailures(
+    run.scopeFailures || [],
+    scopeFailures,
+    attemptedScopeSelectors
+  );
+  // Persist the expected scope before reading bodies: if this action is
+  // interrupted, coverage still knows what should have been read.
+  await saveRun(payload, run);
+
+  const toIngest = expectedDocuments.filter(
+    (doc) => discovered.some((d) => d.docId === doc.docId)
+  );
+  const documents = [];
+  const failures = [];
+  // Bounded concurrency keeps a 16-document demo inside one action without
+  // firing every Atlassian request at once. Run state is saved after each
+  // small batch; expectedDocIds already covers anything still missing.
+  for (let offset = 0; offset < toIngest.length; offset += 4) {
+    const slice = toIngest.slice(offset, offset + 4);
+    const fetched = await mapWithConcurrency(slice, 4, async (expected) => {
+      try {
+        return expected.kind === "page"
+          ? await fetchConfluenceDoc(client, expected.ref)
+          : await fetchJiraDoc(client, expected.ref);
+      } catch (e) {
+        const detail = `Reading ${expected.docId} failed: ${e && e.message ? e.message : "unknown error"}.`;
+        return {
+          ok: false,
+          failure: { kind: expected.kind, ref: String(expected.ref), detail },
+          detail,
+        };
+      }
+    });
+    for (let i = 0; i < slice.length; i += 1) {
+      const result = fetched[i];
+      if (result.ok) {
+        documents.push(await storeDoc(payload, run, result.doc, { save: false }));
+      } else {
+        recordIngestFailure(run, result.failure);
+        failures.push({ ...result.failure, docId: slice[i].docId, httpStatus: result.httpStatus || null });
+      }
+    }
+    await saveRun(payload, run);
+  }
+
+  const assessment = assessExpectedScope({
+    expectedDocIds: run.expectedDocIds,
+    expectedDocuments: run.expectedDocuments,
+    ingestedDocIds: run.docIds,
+    failures: run.failures,
+    scopeFailures: run.scopeFailures,
   });
+  const partial = failures.length > 0 || (run.scopeFailures || []).length > 0;
+  return {
+    status: partial ? "partial" : "ok",
+    runId,
+    expectedDocIds: run.expectedDocIds,
+    expectedDocuments: run.expectedDocuments,
+    documents,
+    failures,
+    scopeFailures: run.scopeFailures || [],
+    missingExpectedDocuments: assessment.missingExpectedDocuments,
+    detail: partial
+      ? "Scope ingest finished with failures. The review is incomplete until every expected document is read; missing and failed documents are named in this result and in coverage."
+      : `Ingested ${documents.length} expected document(s) in one action.`,
+  };
 }
 
 export async function getRunChunks(payload) {
@@ -602,6 +925,99 @@ export async function getRunChunks(payload) {
   const doc = await kvs.get(`${runPrefix(payload)}:run:${runId}:doc:${docId}`);
   if (!doc) return { status: "error", detail: `Document ${docId} is not part of run ${runId}.` };
   return { status: "ok", docId, title: doc.title, version: doc.version, chunks: doc.chunks };
+}
+
+export async function getRunChunksBatch(payload) {
+  const runId = pickInput(payload, "runId");
+  const run = await loadRun(payload, runId);
+  if (!run) return { status: "error", detail: `Unknown run ${runId}.` };
+  const requested = parseJsonArrayInput(pickInput(payload, "docIdsJson"), "docIdsJson");
+  if (!requested.ok) return { status: "error", detail: requested.detail };
+  const docIds = requested.values.length
+    ? uniqueStrings(requested.values)
+    : uniqueStrings(run.expectedDocIds?.length ? run.expectedDocIds : run.docIds || []);
+  const documents = [];
+  const missingDocIds = [];
+  for (const docId of docIds) {
+    const doc = await kvs.get(`${runPrefix(payload)}:run:${runId}:doc:${docId}`);
+    if (!doc) {
+      missingDocIds.push(docId);
+      continue;
+    }
+    documents.push({ docId, title: doc.title, version: doc.version, chunks: doc.chunks });
+  }
+  return {
+    status: missingDocIds.length ? "partial" : "ok",
+    runId,
+    expectedDocIds: run.expectedDocIds || [],
+    documents,
+    missingDocIds,
+    totalChars: documents.reduce(
+      (sum, doc) => sum + doc.chunks.reduce((n, c) => n + c.text.length, 0),
+      0
+    ),
+    detail: missingDocIds.length
+      ? `Chunks are missing for expected document(s): ${missingDocIds.join(", ")}. The review is incomplete until they are ingested.`
+      : `Returned chunks for ${documents.length} document(s) in one action.`,
+  };
+}
+
+function claimDedupeKey(doc, c) {
+  return [
+    doc.docId,
+    c.type || "",
+    normalizeEntity(c.entity),
+    c.quote || "",
+    normalizeEntity(c.targetEntity),
+    normalizeEntity(c.serviceEntity),
+    [...(Array.isArray(c.dependsOn) ? c.dependsOn : c.dependsOn ? [c.dependsOn] : [])]
+      .map(normalizeEntity)
+      .sort()
+      .join(","),
+  ].join("|");
+}
+
+function submitClaimsForDoc({ doc, proposed, existing, seenClaims, usedClaimIds }) {
+  const accepted = [];
+  const rejected = [];
+  const duplicates = [];
+  for (const p of proposed) {
+    if (!p || typeof p !== "object" || Array.isArray(p)) {
+      rejected.push({ quote: "", reason: "invalid_claim" });
+      continue;
+    }
+    const key = claimDedupeKey(doc, p);
+    if (seenClaims.has(key)) {
+      duplicates.push({ quote: String(p.quote || "").slice(0, 80), reason: "duplicate_claim" });
+      continue;
+    }
+    let claimId = p.claimId || `C-${existing.length + 1}`;
+    if (usedClaimIds.has(claimId)) claimId = `C-${existing.length + 1}`;
+    while (usedClaimIds.has(claimId)) claimId = `${claimId}-b`;
+    const r = buildClaim(
+      { docId: doc.docId, title: doc.title, version: doc.version, text: doc.text },
+      { ...p, claimId }
+    );
+    if (!r.ok) {
+      rejected.push({ quote: String(p.quote || "").slice(0, 80), reason: r.reason });
+      continue;
+    }
+    seenClaims.add(claimDedupeKey(doc, r.claim));
+    usedClaimIds.add(claimId);
+    r.claim.docStatus = doc.docStatus || "current";
+    existing.push(r.claim);
+    accepted.push({
+      claimId,
+      type: r.claim.type,
+      entity: r.claim.entity,
+      entityKey: r.claim.entityKey,
+      times: r.claim.times,
+      audience: r.claim.audience,
+      semantics: r.claim.semantics,
+      quoteGate: r.claim.quoteGate,
+    });
+  }
+  return { accepted, rejected, duplicates };
 }
 
 export async function submitClaims(payload) {
@@ -622,52 +1038,121 @@ export async function submitClaims(payload) {
   if (!Array.isArray(proposed)) return { status: "error", detail: "claimsJson must be a JSON array." };
   const claimsKey = `${runPrefix(payload)}:run:${runId}:claims`;
   const existing = (await kvs.get(claimsKey)) || [];
-  const accepted = [];
-  const rejected = [];
-  const duplicates = [];
-  const claimKey = (c) => [
-    c.docId || doc.docId,
-    c.type || "",
-    normalizeEntity(c.entity),
-    c.quote || "",
-    normalizeEntity(c.targetEntity),
-    normalizeEntity(c.serviceEntity),
-    [...(Array.isArray(c.dependsOn) ? c.dependsOn : c.dependsOn ? [c.dependsOn] : [])].map(normalizeEntity).sort().join(","),
-  ].join("|");
-  const seenClaims = new Set(existing.map(claimKey));
-  for (const p of proposed) {
-    if (seenClaims.has(claimKey(p))) {
-      duplicates.push({ quote: (p.quote || "").slice(0, 80), reason: "duplicate_claim" });
-      continue;
-    }
-    const claimId = p.claimId || `C-${existing.length + accepted.length + 1}`;
-    const r = buildClaim(
-      { docId: doc.docId, title: doc.title, version: doc.version, text: doc.text },
-      { ...p, claimId }
-    );
-    if (!r.ok) {
-      rejected.push({ quote: (p.quote || "").slice(0, 80), reason: r.reason });
-      continue;
-    }
-    seenClaims.add(claimKey(r.claim));
-    r.claim.docStatus = doc.docStatus || "current";
-    existing.push(r.claim);
-    accepted.push({
-      claimId,
-      type: r.claim.type,
-      entity: r.claim.entity,
-      entityKey: r.claim.entityKey,
-      times: r.claim.times,
-      audience: r.claim.audience,
-      semantics: r.claim.semantics,
-      quoteGate: r.claim.quoteGate,
-    });
-  }
+  const seenClaims = new Set(
+    existing.map((c) => claimDedupeKey({ docId: c.docId }, c))
+  );
+  const usedClaimIds = new Set(existing.map((c) => c.claimId).filter(Boolean));
+  const { accepted, rejected, duplicates } = submitClaimsForDoc({
+    doc,
+    proposed,
+    existing,
+    seenClaims,
+    usedClaimIds,
+  });
   run.rejectedClaims = [...(run.rejectedClaims || []), ...rejected.map((r) => ({ ...r, docId }))].slice(-50);
   run.duplicateClaims = (run.duplicateClaims || 0) + duplicates.length;
-  await kvs.set(`${runPrefix(payload)}:run:${runId}`, run);
   await kvs.set(claimsKey, existing);
+  await saveRun(payload, run);
   return { status: "ok", accepted, rejected, duplicates, totalClaimsInRun: existing.length };
+}
+
+export async function submitClaimsBatch(payload) {
+  logPayload("submitClaimsBatch", payload);
+  const runId = pickInput(payload, "runId");
+  const run = await loadRun(payload, runId);
+  if (!run) return { status: "error", detail: `Unknown run ${runId}.` };
+  const normalized = normalizeClaimBatches(pickInput(payload, "batchesJson"));
+  if (!normalized.ok) return { status: "error", detail: normalized.detail };
+  if (!normalized.batches.length && !normalized.errors.length) {
+    return { status: "error", detail: "batchesJson must contain at least one {docId, claims} batch." };
+  }
+
+  const claimsKey = `${runPrefix(payload)}:run:${runId}:claims`;
+  const existing = (await kvs.get(claimsKey)) || [];
+  const seenClaims = new Set(
+    existing.map((c) => claimDedupeKey({ docId: c.docId }, c))
+  );
+  const usedClaimIds = new Set(existing.map((c) => c.claimId).filter(Boolean));
+  const docsById = new Map();
+  const results = normalized.errors.map((error) => ({
+    index: error.index,
+    docId: error.docId,
+    status: "error",
+    detail: error.detail,
+    accepted: [],
+    rejected: [],
+    duplicates: [],
+  }));
+  const allRejected = [];
+  let duplicateCount = 0;
+
+  for (const batch of normalized.batches) {
+    if (!docsById.has(batch.docId)) {
+      docsById.set(
+        batch.docId,
+        (await kvs.get(`${runPrefix(payload)}:run:${runId}:doc:${batch.docId}`)) || null
+      );
+    }
+    const doc = docsById.get(batch.docId);
+    if (!doc) {
+      results.push({
+        index: batch.index,
+        docId: batch.docId,
+        status: "error",
+        detail: `Document ${batch.docId} is not part of run ${runId}; its ${batch.claims.length} claim(s) were not submitted.`,
+        accepted: [],
+        rejected: batch.claims.map((claim) => ({
+          quote: String(claim?.quote || "").slice(0, 80),
+          reason: "document_not_in_run",
+        })),
+        duplicates: [],
+      });
+      allRejected.push(
+        ...batch.claims.map((claim) => ({
+          quote: String(claim?.quote || "").slice(0, 80),
+          reason: "document_not_in_run",
+          docId: batch.docId,
+        }))
+      );
+      continue;
+    }
+    const outcome = submitClaimsForDoc({
+      doc,
+      proposed: batch.claims,
+      existing,
+      seenClaims,
+      usedClaimIds,
+    });
+    duplicateCount += outcome.duplicates.length;
+    allRejected.push(...outcome.rejected.map((r) => ({ ...r, docId: batch.docId })));
+    results.push({ index: batch.index, docId: batch.docId, status: "ok", ...outcome });
+  }
+
+  results.sort((a, b) => a.index - b.index);
+  run.rejectedClaims = [...(run.rejectedClaims || []), ...allRejected].slice(-50);
+  run.duplicateClaims = (run.duplicateClaims || 0) + duplicateCount;
+  await kvs.set(claimsKey, existing);
+  await saveRun(payload, run);
+
+  const totals = results.reduce(
+    (sum, result) => ({
+      accepted: sum.accepted + result.accepted.length,
+      rejected: sum.rejected + result.rejected.length,
+      duplicates: sum.duplicates + result.duplicates.length,
+      errors: sum.errors + (result.status === "error" ? 1 : 0),
+    }),
+    { accepted: 0, rejected: 0, duplicates: 0, errors: 0 }
+  );
+  return {
+    status: totals.errors ? (totals.accepted || results.some((r) => r.status === "ok") ? "partial" : "error") : "ok",
+    runId,
+    results,
+    totals,
+    totalClaimsInRun: existing.length,
+    detail: totals.errors
+      ? "Some claim batches failed and are named per document; accepted claims from other documents were stored. Do not treat the failed batches as reviewed."
+      : `Submitted claims for ${results.length} document(s) in one action.`,
+  };
 }
 
 function evidenceCards(claims, findings) {
@@ -726,7 +1211,14 @@ export async function runChecks(payload) {
   const gated = applyUnknownGate(coreRunChecks(claims), claims);
   const cards = evidenceCards(claims, gated.findings);
   const documentsWithNoClaims = docs.filter((d) => d.claims === 0);
-  const coverageReasons = [];
+  const expectedScope = assessExpectedScope({
+    expectedDocIds: run.expectedDocIds || [],
+    expectedDocuments: run.expectedDocuments || [],
+    ingestedDocIds: docs.map((d) => d.docId),
+    failures: run.failures || [],
+    scopeFailures: run.scopeFailures || [],
+  });
+  const coverageReasons = [...expectedScope.coverageReasons];
   // A review that read nothing, accepted nothing, or had claims rejected
   // by the quote gate is never "complete": reporting no contradiction on
   // an empty or partially rejected claim set would be a false clean.
@@ -736,11 +1228,23 @@ export async function runChecks(payload) {
   if ((run.failures || []).length) coverageReasons.push("failed_document_reads");
   if (gated.gateFired) coverageReasons.push("unknown_share_above_threshold");
   if (documentsWithNoClaims.length) coverageReasons.push("documents_with_no_accepted_claims");
+  const coverageStatus = coverageReasons.length ? "incomplete" : "complete";
   const coverageBlock = {
     documents: docs,
-    totalDocumentsAttempted: docs.length + (run.failures || []).length,
+    // With an expected scope this is ingested/expected (plus any extra
+    // documents actually attempted); without one it keeps the legacy
+    // ingested-plus-failures denominator.
+    totalDocumentsAttempted: expectedScope.hasExpectedScope
+      ? expectedScope.totalDocumentsAttempted
+      : docs.length + (run.failures || []).length,
     ingestedDocuments: docs.length,
     failedDocuments: (run.failures || []).length,
+    expectedDocIds: expectedScope.expectedDocIds,
+    expectedDocuments: expectedScope.expectedDocuments,
+    expectedDocumentCount: expectedScope.expectedDocumentCount,
+    ingestedExpectedCount: expectedScope.ingestedExpectedCount,
+    missingExpectedDocuments: expectedScope.missingExpectedDocuments,
+    scopeFailures: run.scopeFailures || [],
     documentsWithNoClaims,
     rejectedClaims: (run.rejectedClaims || []).length,
     duplicateClaims: run.duplicateClaims || 0,
@@ -749,8 +1253,8 @@ export async function runChecks(payload) {
     unknownShare: Math.round(gated.unknownShare * 1000) / 1000,
     unknownGateFired: gated.gateFired,
     coverageReasons,
+    coverageStatus,
   };
-  const coverageStatus = coverageReasons.length ? "incomplete" : "complete";
   await kvs.set(`${prefix}:run:${runId}:findings`, cards);
   await kvs.set(`${prefix}:run:${runId}:coverage`, coverageBlock);
   await updateRunIndex(payload, {
@@ -764,12 +1268,15 @@ export async function runChecks(payload) {
     failures: run.failures || [],
     coverage: coverageBlock,
     findings: cards,
-    reportMarkdown: buildReviewReport({
-      coverageStatus,
-      coverage: coverageBlock,
-      failures: run.failures || [],
-      findings: cards,
-    }),
+    reportMarkdown: insertExpectedScopeReport(
+      buildReviewReport({
+        coverageStatus,
+        coverage: coverageBlock,
+        failures: run.failures || [],
+        findings: cards,
+      }),
+      expectedScope
+    ),
   };
 }
 
@@ -800,27 +1307,43 @@ export async function getRunFindings(payload) {
       }),
     };
   }
+  const expectedScope = assessExpectedScope({
+    expectedDocIds: run.expectedDocIds || storedCoverage?.expectedDocIds || [],
+    expectedDocuments: run.expectedDocuments || storedCoverage?.expectedDocuments || [],
+    ingestedDocIds: (storedCoverage?.documents || []).map((d) => d.docId),
+    failures: run.failures || [],
+    scopeFailures: run.scopeFailures || storedCoverage?.scopeFailures || [],
+  });
   const coverageStatus =
     (storedCoverage.coverageReasons || []).length > 0 ||
     (run.failures || []).length > 0 ||
-    storedCoverage.unknownGateFired ||
-    (storedCoverage.documentsWithNoClaims || []).length > 0
+    (run.scopeFailures || []).length > 0 ||
+    expectedScope.missingExpectedDocuments.length > 0 ||
+    (storedCoverage?.coverageReasons || []).length > 0 ||
+    storedCoverage?.unknownGateFired ||
+    (storedCoverage?.documentsWithNoClaims || []).length > 0
       ? "incomplete"
       : "complete";
   return {
     status: "ok",
     coverageStatus,
     failures: run.failures || [],
+    scopeFailures: run.scopeFailures || [],
+    expectedDocIds: expectedScope.expectedDocIds,
+    missingExpectedDocuments: expectedScope.missingExpectedDocuments,
     totalClaims: claims.length,
     coverage: storedCoverage || null,
     documents: run.docIds,
     findings: cards,
-    reportMarkdown: buildReviewReport({
-      coverageStatus,
-      coverage: storedCoverage || { documents: [], totalClaims: claims.length },
-      failures: run.failures || [],
-      findings: cards,
-    }),
+    reportMarkdown: insertExpectedScopeReport(
+      buildReviewReport({
+        coverageStatus,
+        coverage: storedCoverage || { documents: [], totalClaims: claims.length },
+        failures: run.failures || [],
+        findings: cards,
+      }),
+      expectedScope
+    ),
   };
 }
 
@@ -883,7 +1406,11 @@ export async function recheckFinding(payload) {
   const freshCards = await kvs.get(`${prefix}:run:${recheckRunId}:findings`);
   const freshClaims = await kvs.get(`${prefix}:run:${recheckRunId}:claims`);
   const freshCoverage = await kvs.get(`${prefix}:run:${recheckRunId}:coverage`);
-  const missingDocs = (run.docIds || []).filter((docId) => !(recheckRun.docIds || []).includes(docId));
+  const originalScope = uniqueStrings([
+    ...(run.docIds || []),
+    ...(run.expectedDocIds || []),
+  ]);
+  const missingDocs = originalScope.filter((docId) => !(recheckRun.docIds || []).includes(docId));
   const recheckProblems = [];
   if (!Array.isArray(freshCards) || !freshCoverage) recheckProblems.push("the fresh review has not run its checks");
   if ((recheckRun.failures || []).length) recheckProblems.push("the fresh review has failed document reads");
@@ -891,6 +1418,8 @@ export async function recheckFinding(payload) {
   if ((freshCoverage?.documentsWithNoClaims || []).length) recheckProblems.push("the fresh review extracted no accepted claims from at least one document");
   if ((freshCoverage?.coverageReasons || []).includes("no_documents_ingested")) recheckProblems.push("the fresh review ingested no documents");
   if ((freshCoverage?.coverageReasons || []).includes("no_accepted_claims")) recheckProblems.push("the fresh review accepted no claims");
+  if ((freshCoverage?.missingExpectedDocuments || []).length) recheckProblems.push(`the fresh review is missing expected documents: ${freshCoverage.missingExpectedDocuments.map((d) => d.title || d.docId).join(", ")}`);
+  if ((recheckRun.scopeFailures || []).length || (freshCoverage?.scopeFailures || []).length) recheckProblems.push("the fresh review scope discovery was incomplete");
   if (missingDocs.length) recheckProblems.push(`the fresh review does not cover the original documents: ${missingDocs.join(", ")}`);
   if (recheckProblems.length) {
     const state = {
@@ -1107,8 +1636,10 @@ export async function getDashboardData(payload) {
     const coverage = (await kvs.get(`${prefix}:run:${entry.runId}:coverage`)) || null;
     const coverageStatus = !coverage
       ? null
-      : (coverage.coverageReasons || []).length > 0 ||
-          (run.failures || []).length > 0 ||
+      : (run.failures || []).length > 0 ||
+          (run.scopeFailures || []).length > 0 ||
+          (coverage.coverageReasons || []).length > 0 ||
+          (coverage.missingExpectedDocuments || []).length > 0 ||
           coverage.unknownGateFired ||
           (coverage.documentsWithNoClaims || []).length > 0
         ? "incomplete"

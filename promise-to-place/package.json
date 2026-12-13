@@ -12,7 +12,8 @@
     "@forge/resolver": "^2.0.2"
   },
   "scripts": {
-    "build:ui": "esbuild static/src/app.js --bundle --minify --outfile=static/app.js"
+    "build:ui": "esbuild static/src/app.js --bundle --minify --outfile=static/app.js",
+    "test": "node --test test/*.test.mjs"
   },
   "devDependencies": {
     "esbuild": "^0.28.2"
