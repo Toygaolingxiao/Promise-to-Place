@@ -1185,7 +1185,7 @@ export async function runChecks(payload) {
   const fullDocs = [];
   for (const docId of run.docIds) {
     const doc = await kvs.get(`${prefix}:run:${runId}:doc:${docId}`);
-    if (doc) { docs.push({ docId, title: doc.title, claims: 0 }); fullDocs.push({ docId, ...doc }); }
+    if (doc) { docs.push({ docId, title: doc.title, version: doc.version ?? null, claims: 0 }); fullDocs.push({ docId, ...doc }); }
   }
   // Deterministic safety net: contracted-hours / call-out sentences the
   // extractor dropped become server-scanned claims through the same
@@ -1627,6 +1627,13 @@ export async function seedDemoData(payload) {
 // ---------------------------------------------------------------------------
 export async function getDashboardData(payload) {
   const prefix = runPrefix(payload);
+  // Issue links for the board: only built from an https siteUrl in the
+  // invocation context; absent that, the board shows the bare key.
+  const rawSiteUrl = payload && payload.context && payload.context.siteUrl;
+  const siteUrl =
+    typeof rawSiteUrl === "string" && /^https:\/\/[^\s/]+/.test(rawSiteUrl)
+      ? rawSiteUrl.replace(/\/+$/, "")
+      : null;
   const index = (await kvs.get(`${prefix}:run-index`)) || [];
   const runs = [];
   for (const entry of index.slice(0, 10)) {
@@ -1652,11 +1659,18 @@ export async function getDashboardData(payload) {
       const remediation = await kvs.get(
         `${prefix}:run:${entry.runId}:finding:${card.findingId}:remediation`
       );
+      const remediationIssueKey =
+        (remediation && remediation.issueKey) || null;
       findings.push({
         ...card,
         closureState: (state && state.state) || "open",
         closedAt: (state && state.closedAt) || null,
-        remediationIssueKey: (remediation && remediation.issueKey) || null,
+        remediationIssueKey,
+        remediationIssueUrl:
+          (remediation && remediation.issueUrl) ||
+          (siteUrl && remediationIssueKey
+            ? `${siteUrl}/browse/${encodeURIComponent(remediationIssueKey)}`
+            : null),
       });
     }
     runs.push({
@@ -1667,6 +1681,7 @@ export async function getDashboardData(payload) {
       coverageStatus,
       coverage,
       failures: run.failures || [],
+      findingCount: entry.findingCount ?? cards.length,
       findings,
     });
   }
