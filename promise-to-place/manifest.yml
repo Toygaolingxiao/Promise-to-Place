@@ -253,10 +253,10 @@ modules:
         and message exactly as returned and stop.
 
       conversationStarters:
-        - "Run the Harbor Lights demo end to end: seed the demo data into my Confluence space and Jira project (ask me only for their keys if you do not already know them), then immediately use the returned page IDs and issue key to review the seeded HL Demo 02–07 pages and the HL-101 issue. Present the finding inventory and server report first, followed by no more than two sentences; after seeding, do not create or change anything."
-        - "Review the Confluence pages and Jira issues I name next for cross-document contradictions; present the finding inventory and server report first, then ask me one concrete decision question."
-        - "Check whether this event plan's public promises, space bookings, access rules, assignments and service windows agree across its Confluence pages and Jira issues; label incomplete coverage as incomplete."
-        - "Re-check a named finding from a named review run after I changed the source documents; show me the re-check state and do not close anything without my explicit confirmation."
+        - "Run the Harbor Lights demo end to end, then review the seeded scope"
+        - "Review the pages and issues I name for cross-document contradictions"
+        - "Check whether this event plan contradicts itself across documents"
+        - "Re-check a finding after the source documents changed"
       actions:
         - fetch-jira-issue
         - fetch-confluence-page
