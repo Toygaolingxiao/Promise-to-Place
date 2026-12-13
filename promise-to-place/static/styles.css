@@ -5,7 +5,7 @@
   --paper: #faf7f1;
   --ink: #1c1b18;
   --ink-2: #57534a;
-  --ink-3: #6f675a;   /* >= 4.5:1 on paper at small sizes */
+  --ink-3: #6f695d;   /* >= 4.5:1 on paper at small sizes */
   --rule: #e4ded2;
   --rule-strong: #cfc6b4;
   --red: #b33a1f;        /* confirmed conflict + overlap only */
@@ -74,7 +74,7 @@ h1 {
 .run-entry .run-date { display: block; font-size: 11.5px; color: var(--ink-3); margin-top: 1px; }
 .run-entry:hover .run-label { color: var(--ink); }
 .run-entry.active { color: var(--ink); }
-.run-entry.active .run-no { color: var(--red); }
+.run-entry.active .run-no { color: var(--ink); font-weight: 700; }
 .run-entry.active .run-label { font-weight: 600; }
 .run-entry.active { box-shadow: inset 2px 0 0 var(--ink); padding-left: 10px; margin-left: -12px; width: calc(100% + 12px); }
 
@@ -95,7 +95,7 @@ h1 {
 .lede .label { margin-bottom: 10px; }
 .lede-status {
   font-family: var(--serif); font-weight: 500;
-  font-size: 24px; line-height: 1.3; margin: 0; max-width: 34em;
+  font-size: 19px; line-height: 1.35; margin: 0; max-width: 34em;
 }
 .lede-status .dot { width: 8px; height: 8px; }
 .lede-line { color: var(--ink-2); margin: 10px 0 0; font-variant-numeric: tabular-nums; }
@@ -135,7 +135,7 @@ h1 {
 .finding.confirmed_conflict .finding-no { color: var(--red); }
 .entity {
   font-family: var(--serif); font-weight: 500;
-  font-size: 22px; line-height: 1.25; margin: 0;
+  font-size: 27px; line-height: 1.22; margin: 0;
 }
 .finding-meta {
   margin-top: 7px; font-size: 11px; letter-spacing: 0.13em;
@@ -186,7 +186,7 @@ blockquote .source {
 .steps { margin: 30px 0 0; padding: 0; list-style: none; max-width: 640px; }
 .steps li {
   display: grid; grid-template-columns: 46px 1fr; column-gap: 10px;
-  padding: 16px 0; border-top: 1px solid var(--rule); color: var(--ink-2);
+  padding: 11px 0; border-top: 1px solid var(--rule); color: var(--ink-2);
 }
 .steps li:last-child { border-bottom: 1px solid var(--rule); }
 .steps .step-no {
@@ -266,7 +266,7 @@ html[lang="ja"] .finding-meta, html[lang="ja"] blockquote .source {
 .error-box { border-top: 2px solid var(--red); }
 
 /* group sections: unmistakable at a glance */
-.group { margin-top: 68px; }
+.group { margin-top: 44px; }
 .group-head {
   display: flex; align-items: flex-start; gap: 18px;
   border-top: 2px solid var(--ink); padding-top: 18px; margin-bottom: 6px;
@@ -449,8 +449,8 @@ button:focus-visible, a:focus-visible, summary:focus-visible {
   outline: 2px solid var(--slate); outline-offset: 3px;
 }
 
-/* <=1000px: rail compresses into a top summary band. */
-@media (max-width: 1000px) {
+/* <=920px: rail compresses into a top summary band. */
+@media (max-width: 920px) {
   .shell { grid-template-columns: 1fr; row-gap: 34px; padding: 36px 28px 64px; }
   .rail { position: static; border-bottom: 1px solid var(--rule-strong); padding-bottom: 22px; }
   .rail .eyebrow { margin-bottom: 8px; }
@@ -465,4 +465,20 @@ button:focus-visible, a:focus-visible, summary:focus-visible {
   .run-entry.active { width: auto; margin-left: 0; padding-left: 8px; }
   .rail-coverage { margin-top: 20px; border-top: 1px solid var(--rule); padding-top: 14px; }
   .verdict-headline { font-size: 27px; }
+}
+
+/* Owner design audit increments (2026-12-13): A3/B1/B3/B6. */
+.empty-motif { max-width: 560px; margin: 26px 0 4px; }
+.empty-motif svg { display: block; width: 100%; height: auto; }
+.empty-product-note { font-size: 12.5px; line-height: 1.65; }
+.empty-lede .lede-status { font-size: 27px; line-height: 1.25; max-width: 26em; }
+
+/* Restrained motion: load / run switch only. */
+@keyframes ptp-rise {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.main { animation: ptp-rise 180ms ease-out; }
+@media (prefers-reduced-motion: reduce) {
+  .main { animation: none; }
 }
