@@ -70,9 +70,60 @@ function toMinutes(hhmm) {
   return h * 60 + m;
 }
 function fmtTime(min) {
-  const h = Math.floor(min / 60);
-  const m = min % 60;
+  // Minutes may run past 1440 for overnight intervals; the clock face wraps.
+  const wrapped = ((min % 1440) + 1440) % 1440;
+  const h = Math.floor(wrapped / 60);
+  const m = wrapped % 60;
   return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+}
+
+// Dates in quotes: ISO (2026-08-01), "1 August 2026", "August 1, 2026", and
+// year-less "1 August" / "August 1". Parsed from the quote text only, like
+// every other value. dateKey is comparable ("2026-08-01", or "--08-01" when
+// the quote gives no year); two claims are only known to be on different
+// days when both carry a date and the keys differ (a year-less key matches
+// the same month/day in any year).
+const MONTHS = {
+  january: 1, february: 2, march: 3, april: 4, may: 5, june: 6, july: 7,
+  august: 8, september: 9, october: 10, november: 11, december: 12,
+  jan: 1, feb: 2, mar: 3, apr: 4, jun: 6, jul: 7, aug: 8, sep: 9, sept: 9,
+  oct: 10, nov: 11, dec: 12,
+};
+const MONTH_RE = Object.keys(MONTHS).join("|");
+function parseDate(quote) {
+  const q = String(quote || "");
+  let m = q.match(/\b(\d{4})-(\d{1,2})-(\d{1,2})\b/);
+  if (m) {
+    const [, y, mo, d] = m;
+    if (Number(mo) >= 1 && Number(mo) <= 12 && Number(d) >= 1 && Number(d) <= 31) {
+      return { dateKey: `${y}-${mo.padStart(2, "0")}-${d.padStart(2, "0")}`, dateText: m[0] };
+    }
+  }
+  m = q.match(new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+(${MONTH_RE})\\b(?:\\s*,?\\s*(\\d{4}))?`, "i"));
+  if (!m) {
+    m = q.match(new RegExp(`\\b(${MONTH_RE})\\s+(\\d{1,2})(?:st|nd|rd|th)?\\b(?!\\s*:)(?:\\s*,?\\s*(\\d{4}))?`, "i"));
+    if (m) m = [m[0], m[2], m[1], m[3]];
+  }
+  if (m) {
+    const day = Number(m[1]);
+    const month = MONTHS[m[2].toLowerCase()];
+    if (day >= 1 && day <= 31 && month) {
+      const mm = String(month).padStart(2, "0");
+      const dd = String(day).padStart(2, "0");
+      return { dateKey: m[3] ? `${m[3]}-${mm}-${dd}` : `--${mm}-${dd}`, dateText: m[0].trim() };
+    }
+  }
+  return null;
+}
+function datesCompatible(a, b) {
+  // Unknown date on either side: cannot prove different days, keep the
+  // same-day assumption. Both known and different: no overlap, ever.
+  if (!a || !b || !a.dateKey || !b.dateKey) return true;
+  if (a.dateKey === b.dateKey) return true;
+  const monthDay = (k) => k.slice(-5);
+  if (monthDay(a.dateKey) !== monthDay(b.dateKey)) return false;
+  // Same month/day; compatible unless both years are known and differ.
+  return a.dateKey.startsWith("--") || b.dateKey.startsWith("--");
 }
 // Times may be written 13:00, 1:00 PM or 1pm. Meridiem forms are converted
 // here, from the quote text; a bare 1:00 remains 01:00 and is never guessed
@@ -97,12 +148,24 @@ function findTimes(quote) {
 
 function parseTimes(quote) {
   const hits = findTimes(quote);
-  if (hits.length === 0) return { kind: "none" };
-  if (hits.length === 1) return { kind: "point", at: hits[0].minutes, atText: hits[0].text };
-  // Interval: first two distinct times, in textual order.
+  const date = parseDate(quote);
+  const dateFields = date ? { dateKey: date.dateKey, dateText: date.dateText } : {};
+  if (hits.length === 0) return { kind: "none", ...dateFields };
+  if (hits.length === 1) return { kind: "point", at: hits[0].minutes, atText: hits[0].text, ...dateFields };
+  // Interval: first two distinct times, in textual order. An end earlier
+  // than the start is an overnight interval (22:00-02:00 ends next day)
+  // when the resulting span is plausible (<= 18h); a longer implied span
+  // means the quote listed the times out of order, so fall back to
+  // min/max. Overnight ends are stored past 1440 so comparisons and
+  // overlap arithmetic stay linear; fmtTime wraps for display.
   const a = hits[0].minutes;
   const b = hits[1].minutes;
-  return { kind: "interval", start: Math.min(a, b), end: Math.max(a, b), startText: fmtTime(Math.min(a, b)), endText: fmtTime(Math.max(a, b)) };
+  if (b < a && b + 1440 - a <= 18 * 60) {
+    return { kind: "interval", start: a, end: b + 1440, overnight: true, startText: fmtTime(a), endText: fmtTime(b), ...dateFields };
+  }
+  const start = Math.min(a, b);
+  const end = Math.max(a, b);
+  return { kind: "interval", start, end, startText: fmtTime(start), endText: fmtTime(end), ...dateFields };
 }
 
 const AUDIENCE_LEXICON = [
@@ -284,6 +347,8 @@ function buildClaim(doc, proposed) {
 // ---------------------------------------------------------------------------
 function overlapOf(a, b) {
   // a: point or interval; b: interval. Returns [start,end] minutes or null.
+  // Claims dated to different days never overlap.
+  if (!datesCompatible(a, b)) return null;
   if (b.kind !== "interval") return null;
   if (a.kind === "point") {
     return a.at >= b.start && a.at < b.end ? [a.at, b.end] : null;
@@ -355,8 +420,14 @@ function uniqueIds(ids) {
 function intervalText(times) {
   return times && times.kind === "interval" ? `${fmtTime(times.start)}–${fmtTime(times.end)}` : null;
 }
+function overlapText(ov, a, b) {
+  const base = `${fmtTime(ov[0])}–${fmtTime(ov[1])}`;
+  const dateText = (a && a.dateText) || (b && b.dateText);
+  return dateText && datesCompatible(a, b) ? `${base} on ${dateText}` : base;
+}
 function pointOrIntervalOverlap(a, b) {
   if (!a || !b || b.kind !== "interval") return null;
+  if (!datesCompatible(a, b)) return null;
   if (a.kind === "point") return a.at >= b.start && a.at < b.end ? [a.at, b.end] : null;
   if (a.kind === "interval") {
     const start = Math.max(a.start, b.start);
@@ -390,7 +461,7 @@ function checkAudienceOverlaps(usable) {
       const base = {
         kind: "audience_overlap",
         entity: pub.entity,
-        overlap: `${fmtTime(ov[0])}–${fmtTime(ov[1])}`,
+        overlap: overlapText(ov, pub.times, staff.times),
         evidence: [pub.claimId, staff.claimId],
         detail:
           `Public admission overlaps a staff-only use of ${pub.entity} ` +
@@ -480,7 +551,7 @@ function checkBookedSpaceConflicts(usable) {
         kind: "booked_space_conflict",
         type: "confirmed_conflict",
         entity: booking.entity,
-        overlap: `${fmtTime(ov[0])}–${fmtTime(ov[1])}`,
+        overlap: overlapText(ov, use.times, booking.times),
         evidence: uniqueIds([use.claimId, booking.claimId, move && move.claimId]),
         detail:
           `The scheduled use falls inside the documented booking ` +
@@ -493,7 +564,19 @@ function checkBookedSpaceConflicts(usable) {
       });
     }
   }
-  return findings;
+  // The scheduled start and the setup deadline are usually two claims
+  // about the same use; merge same entity + same overlap into one
+  // finding with combined evidence instead of duplicate confirmeds.
+  const merged = new Map();
+  for (const f of findings) {
+    const key = `${normalizeEntity(f.entity)}|${f.overlap}`;
+    if (!merged.has(key)) merged.set(key, { ...f, evidence: [...f.evidence] });
+    else {
+      const m = merged.get(key);
+      for (const id of f.evidence) if (!m.evidence.includes(id)) m.evidence.push(id);
+    }
+  }
+  return [...merged.values()];
 }
 
 function serviceKeyForSetup(setup, usable) {
@@ -530,6 +613,7 @@ function checkDependencyGaps(usable) {
       (c) =>
         c.type === "availability" && claimSemantics(c).booked &&
         entityKeyOf(c) === locationKey && c.times.kind === "interval" &&
+        datesCompatible(setup.times, c.times) &&
         c.times.start < deadline && c.times.end > deadline - 1
     );
     const serviceWindow = usable.find(
@@ -640,27 +724,40 @@ function checkAccessPromiseConflicts(usable) {
         onlyAccess && onlyAccess.claimId,
         deliveryElsewhere && deliveryElsewhere.claimId,
       ]);
+      // Wording comes from the evidence, never from a baked-in scenario:
+      // the promised span is quoted from the promise itself, and a
+      // delivery exception is mentioned only when the rule's own quote
+      // states one.
+      const promisedSpan =
+        (promise.quote.match(/open throughout[^.,;]*/i) || ["open throughout"])[0].trim();
+      const deliveryException =
+        claimSemantics(rule).deliveryException || /except during[^.]*deliver/i.test(rule.quote);
+      const ruleText = deliveryException
+        ? "locked except during scheduled deliveries"
+        : "kept locked by default";
       if (onlyAccess) {
         findings.push({
           kind: "access_promise_conflict",
           type: "confirmed_conflict",
           entity: promise.entity,
-          overlap: "throughout the festival",
+          overlap: promisedSpan,
           evidence,
           detail:
-            `${promise.entity} is promised open throughout, but the access rule keeps it ` +
-            `locked except during scheduled deliveries. A delivery exception opens it only ` +
-            `for that delivery, not throughout` +
-            (deliveryElsewhere ? `, and the documented deliveries are routed elsewhere.` : `.`) +
-            ` No alternative step-free entrance is documented.`,
-          windows: { promised: "open throughout", rule: "locked except during scheduled deliveries" },
+            `${promise.entity} is promised ${promisedSpan}, but the access rule keeps it ` +
+            `${ruleText}.` +
+            (deliveryException
+              ? ` A delivery exception opens it only for that delivery, not throughout` +
+                (deliveryElsewhere ? `, and the documented deliveries are routed elsewhere.` : `.`)
+              : ` Nothing in the extracted claims opens it for the promised access.`) +
+            ` The documents state there is no alternative step-free entrance.`,
+          windows: { promised: promisedSpan, rule: ruleText },
         });
       } else {
         findings.push({
           kind: "access_promise_chain_incomplete",
           type: "needs_human_judgement",
           entity: promise.entity,
-          overlap: "throughout the festival",
+          overlap: promisedSpan,
           evidence,
           missing: ["whether an alternative step-free entrance exists"],
           detail:
@@ -709,13 +806,13 @@ function checkAccessOperabilityGaps(usable) {
         kind: "access_operability_gap",
         type: "evidence_gap",
         entity: holder.entity,
-        overlap: "festival day",
+        overlap: "promised access period",
         evidence,
         missing,
         detail:
           `No documented arrangement makes the promised access operable: the key is held ` +
           `by an unnamed role, the task to record a named person is still open, and the ` +
-          `volunteers directing visitors hold no keys` +
+          `documented visitor-facing role holds no keys` +
           (verification ? `; the route's on-site verification is also outstanding.` : `.`),
       });
     } else if (namedMissing || noKeyRole) {
@@ -723,7 +820,7 @@ function checkAccessOperabilityGaps(usable) {
         kind: "access_operability_chain_incomplete",
         type: "needs_human_judgement",
         entity: holder.entity,
-        overlap: "festival day",
+        overlap: "promised access period",
         evidence,
         missing,
         detail:
@@ -735,15 +832,83 @@ function checkAccessOperabilityGaps(usable) {
   return findings;
 }
 
+// Generic double-booking: any two interval uses of the same entity that
+// overlap in time, whatever their audience — two public events in one
+// hall, two bookings of one room. The documents alone rarely establish
+// that shared use is impossible (it may be intended), so this NEVER
+// produces a confirmed conflict: needs-human only, for a person to
+// confirm whether the overlap is deliberate. Pairs already covered by a
+// specific checker, identical-window restatements (corroboration, not a
+// second use), and same-quote duplicates are skipped.
+function checkGenericOverlaps(usable, specificFindings) {
+  const coveredPairs = new Set();
+  for (const f of specificFindings) {
+    const ids = [...(f.evidence || [])].sort();
+    for (let i = 0; i < ids.length; i++)
+      for (let j = i + 1; j < ids.length; j++) coveredPairs.add(`${ids[i]}|${ids[j]}`);
+  }
+  const intervals = usable.filter(
+    (c) => ["time_use", "availability"].includes(c.type) && c.times && c.times.kind === "interval"
+  );
+  const byKey = new Map();
+  for (const c of intervals) {
+    const key = entityKeyOf(c);
+    if (!key) continue;
+    if (!byKey.has(key)) byKey.set(key, []);
+    byKey.get(key).push(c);
+  }
+  const findings = [];
+  for (const group of byKey.values()) {
+    for (let i = 0; i < group.length; i++) {
+      for (let j = i + 1; j < group.length; j++) {
+        const a = group[i];
+        const b = group[j];
+        if (a.claimId === b.claimId) continue;
+        if (normalizeEntity(a.quote) === normalizeEntity(b.quote)) continue;
+        if (a.times.start === b.times.start && a.times.end === b.times.end) continue;
+        const pairKey = [a.claimId, b.claimId].sort().join("|");
+        if (coveredPairs.has(pairKey)) continue;
+        const ov = pointOrIntervalOverlap(a.times, b.times);
+        if (!ov) continue;
+        findings.push({
+          kind: "generic_overlap",
+          type: "needs_human_judgement",
+          entity: a.entity,
+          overlap: overlapText(ov, a.times, b.times),
+          evidence: [a.claimId, b.claimId],
+          detail:
+            `Two documented uses of ${a.entity} overlap ${fmtTime(ov[0])}–${fmtTime(ov[1])} ` +
+            `(${intervalText(a.times)} and ${intervalText(b.times)}). The documents do not ` +
+            `establish whether this shared use is intended, so no conflict is claimed; ` +
+            `a human should confirm.`,
+          windows: { first: intervalText(a.times), second: intervalText(b.times) },
+        });
+      }
+    }
+  }
+  // Merge same entity + same overlap window, as the audience checker does.
+  const merged = new Map();
+  for (const f of findings) {
+    const key = `${normalizeEntity(f.entity)}|${f.overlap}`;
+    if (!merged.has(key)) merged.set(key, { ...f, evidence: [...f.evidence] });
+    else {
+      const m = merged.get(key);
+      for (const id of f.evidence) if (!m.evidence.includes(id)) m.evidence.push(id);
+    }
+  }
+  return [...merged.values()];
+}
+
 function runChecks(claims) {
   const usable = claims.filter((c) => c.docStatus === "current" || !c.docStatus);
-  const findings = [
+  const specific = [
     ...checkAudienceOverlaps(usable),
     ...checkBookedSpaceConflicts(usable),
     ...checkDependencyGaps(usable),
     ...checkAccessPromiseConflicts(usable),
     ...checkAccessOperabilityGaps(usable),
   ];
+  const findings = [...specific, ...checkGenericOverlaps(usable, specific)];
   const seen = new Set();
   const deduped = findings.filter((f) => {
     const key = `${f.kind || f.type}|${f.type}|${normalizeEntity(f.entity)}|${f.overlap}|${[...f.evidence].sort().join(",")}`;
@@ -845,7 +1010,12 @@ const CONTRADICTION_TYPES = [
 function parseWindowText(text) {
   const times = findTimes(text || "");
   if (/^before\b/i.test(text || "") && times.length) return { start: 0, end: times[0].minutes };
-  if (times.length >= 2) return { start: Math.min(times[0].minutes, times[1].minutes), end: Math.max(times[0].minutes, times[1].minutes) };
+  if (times.length >= 2) {
+    const a = times[0].minutes;
+    const b = times[1].minutes;
+    if (b < a && b + 1440 - a <= 18 * 60) return { start: a, end: b + 1440 };
+    return { start: Math.min(a, b), end: Math.max(a, b) };
+  }
   if (times.length === 1) return { start: times[0].minutes, end: times[0].minutes + 1 };
   return null;
 }
@@ -897,17 +1067,63 @@ const FINDING_LABELS = {
   overlap_needs_rule: "Overlap needing a rule",
   needs_human_judgement: "Needs human judgement",
 };
+// The human decision each finding kind actually calls for. Concrete
+// options per kind, never a generic "choose which source changes" — and
+// always ending with the same boundary: the agent does not choose.
+const DECISION_TEXT = {
+  audience_overlap:
+    "Human decision needed: move the public admission, move or shorten the staff-only use, or record why this overlap is acceptable. The agent does not choose the fix.",
+  booked_space_conflict:
+    "Human decision needed: move the scheduled use outside the documented booking, renegotiate the booking, or record why this is acceptable. The agent does not choose the fix.",
+  dependency_evidence_gap:
+    "Human decision needed: book the missing arrangement with a named owner and window, move the deadline it feeds, or record the accepted risk. The agent does not choose the fix.",
+  dependency_chain_incomplete:
+    "Human decision needed: supply the missing evidence named above, or record that the chain cannot be established from the documents. The agent does not choose the fix.",
+  access_promise_conflict:
+    "Human decision needed: change the public promise, change the locking rule, or document an alternative step-free route. The agent does not choose the fix.",
+  access_promise_chain_incomplete:
+    "Human decision needed: establish whether an alternative step-free route exists, then re-run the review. The agent does not choose the fix.",
+  access_operability_gap:
+    "Human decision needed: name the key holder, document the unlocking instruction for the promised access, or change the promise. The agent does not choose the fix.",
+  access_operability_chain_incomplete:
+    "Human decision needed: supply the missing key-holding evidence named above, or record that it cannot be established from the documents. The agent does not choose the fix.",
+  generic_overlap:
+    "Human decision needed: confirm whether this shared use is intended, reschedule one of the uses, or record why the overlap is acceptable. The agent does not choose the fix.",
+};
+function decisionTextFor(finding) {
+  return (
+    DECISION_TEXT[finding && finding.kind] ||
+    "Human decision needed: choose which source changes, or record why this is acceptable. The agent does not choose the fix."
+  );
+}
+
 function buildReviewReport({ coverageStatus, coverage, failures, findings }) {
   const cov = coverage || {};
   const docs = cov.documents || [];
   const attempted = cov.totalDocumentsAttempted ?? docs.length + (failures || []).length;
   const ingested = cov.ingestedDocuments ?? docs.length;
+  const list = findings || [];
+  const reasons = cov.coverageReasons || [];
+  const statusWord =
+    coverageStatus === "complete" ? "COMPLETE" : coverageStatus === "not_run" ? "NOT RUN" : "INCOMPLETE";
   const lines = [
-    `## Consistency review — ${coverageStatus === "complete" ? "COMPLETE" : "INCOMPLETE"}`,
+    `## Consistency review — ${statusWord}`,
     "",
     `Coverage: ${ingested}/${attempted} documents read; ${cov.totalClaims ?? 0} accepted claims; ` +
       `${cov.unknownClaims ?? 0} unknown (${Math.round((cov.unknownShare || 0) * 100)}%).`,
+    `Findings: ${list.length}${list.length ? ` (${list.map((f) => f.findingId).join(", ")})` : ""}.`,
   ];
+  if (coverageStatus === "not_run") {
+    lines.push("The checks have not run for this review yet, so nothing has been reviewed and no conclusion is reported. Run the checks first.");
+  }
+  if (reasons.includes("no_documents_ingested")) {
+    lines.push("No documents were ingested, so nothing was reviewed. This is not evidence that no conflict exists.");
+  } else if (reasons.includes("no_accepted_claims")) {
+    lines.push("No claims were accepted, so nothing was checked. This is not evidence that no conflict exists.");
+  }
+  if ((cov.rejectedClaims || 0) > 0) {
+    lines.push(`${cov.rejectedClaims} submitted claim(s) were rejected by the verbatim quote gate and are not covered by this review.`);
+  }
   if ((cov.documentsWithNoClaims || []).length) {
     lines.push(`No accepted claims were extracted from: ${cov.documentsWithNoClaims.map((d) => d.title || d.docId).join("; ")}.`);
   }
@@ -918,7 +1134,7 @@ function buildReviewReport({ coverageStatus, coverage, failures, findings }) {
     lines.push("The unknown-share gate fired, so confirmed conflicts are downgraded to unconfirmed overlaps.");
   }
   lines.push("");
-  if (!(findings || []).length) {
+  if (!list.length) {
     lines.push(
       coverageStatus === "complete"
         ? "No contradiction of the kinds this engine checks was found in the named documents. This is not a statement that the plan is safe or correct."
@@ -939,10 +1155,10 @@ function buildReviewReport({ coverageStatus, coverage, failures, findings }) {
       lines.push(`- ${e.docTitle}${e.docVersion ? ` (${e.docVersion})` : ""}`);
       lines.push(`  > ${String(e.quote || "").replace(/\s+/g, " ").trim()}`);
     }
-    lines.push("Human decision needed: choose which source changes, or record why this is acceptable. The agent does not choose the fix.");
+    lines.push(decisionTextFor(f));
     lines.push("");
   }
   return lines.join("\n").trim();
 }
 
-export { chunkText, verifyQuote, parseTimes, parseAudience, parseAccessRule, parseActivities, parseClaimSemantics, parseDurationMinutes, normalizeEntity, buildClaim, runChecks, fmtTime, decodeEntities, isUnknownClaim, applyUnknownGate, UNKNOWN_THRESHOLD, sha256Hex, findingContentHash, findingStillHolds, buildReviewReport, scanServiceWindowCandidates };
+export { chunkText, verifyQuote, parseTimes, parseDate, datesCompatible, parseAudience, parseAccessRule, parseActivities, parseClaimSemantics, parseDurationMinutes, normalizeEntity, buildClaim, runChecks, fmtTime, decodeEntities, isUnknownClaim, applyUnknownGate, UNKNOWN_THRESHOLD, sha256Hex, findingContentHash, findingStillHolds, buildReviewReport, decisionTextFor, scanServiceWindowCandidates };
