@@ -451,7 +451,7 @@ modules:
           type: string
           required: true
           description: |
-            "A JSON array of claim objects: {type, entity, quote, subject?, dependsOn?, targetEntity?, serviceEntity?}. type is one of public_promise, time_use, access_rule, assignment, decision_status, responsibility, dependency, availability, service_window. quote must be the exact verbatim text from the document."
+            "JSON array of claims: {type, entity, quote, subject?, dependsOn?, targetEntity?, serviceEntity?}. type: public_promise, time_use, access_rule, assignment, decision_status, responsibility, dependency, availability, service_window. quote verbatim."
     - key: ingest-scope
       name: Ingest a whole review scope
       function: ingestScope

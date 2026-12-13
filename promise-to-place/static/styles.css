@@ -481,4 +481,117 @@ button:focus-visible, a:focus-visible, summary:focus-visible {
 .main { animation: ptp-rise 180ms ease-out; }
 @media (prefers-reduced-motion: reduce) {
   .main { animation: none; }
+/* ---------- one-second figures, facing pair, ticks (UX spec 2026-12-13) ---------- */
+.figure-wrap { overflow-x: visible; }
+.figure-svg { display: block; width: 100%; height: auto; }
+.entity-overlap { font-size: 0.82em; white-space: nowrap; }
+.entity-overlap.confirmed_conflict { color: var(--red); }
+.entity-overlap.evidence_gap { color: #855a14; }
+.entity-overlap.needs_human, .entity-overlap.unknown { color: var(--slate); }
+.downgrade-note { color: var(--ink-2); max-width: 66ch; margin: 10px 0 0; }
+
+/* leg ledger: one row of hairline cells, status word carries the meaning */
+.leg-ledger {
+  display: grid; grid-auto-flow: column; grid-auto-columns: 1fr;
+  border-top: 1px solid var(--rule-strong); border-bottom: 1px solid var(--rule);
+  margin-top: 14px;
+}
+.leg-cell { padding: 9px 10px 10px 0; min-width: 0; }
+.leg-cell + .leg-cell { border-left: 1px solid var(--rule); padding-left: 10px; }
+.leg-label {
+  display: block; font-size: 11px; letter-spacing: 0.13em;
+  text-transform: uppercase; color: #6f695d;
+}
+.leg-status { display: block; margin-top: 3px; font-size: 13px; color: var(--ink); }
+.leg-negated .leg-status, .leg-absent .leg-status { color: #855a14; font-weight: 600; }
+.leg-assumed .leg-status { color: #855a14; }
+.leg-missing .leg-status { color: var(--slate); }
+html[lang="ja"] .leg-label { letter-spacing: 0.08em; text-transform: none; }
+
+/* facing evidence pair: promise vs the deciding sentence */
+.facing-pair {
+  display: grid; grid-template-columns: 1fr 34px 1fr;
+  align-items: start; max-width: none;
+}
+.facing-pair blockquote { margin-bottom: 6px; max-width: none; }
+.facing-vs {
+  font-family: var(--serif); font-style: italic; color: #6f695d;
+  text-align: center; padding-top: 26px; font-size: 15px;
+}
+.evidence-role {
+  font-size: 11px; letter-spacing: 0.13em; text-transform: uppercase;
+  color: #6f695d; margin-bottom: 6px; font-weight: 600;
+}
+html[lang="ja"] .evidence-role { letter-spacing: 0.08em; text-transform: none; }
+.facing-pair blockquote.fatal { border-left-width: 2px; }
+.facing-pair.confirmed_conflict blockquote.fatal { border-left-color: var(--red); }
+.facing-pair.evidence_gap blockquote.fatal { border-left-color: #855a14; }
+.facing-pair.needs_human blockquote.fatal,
+.facing-pair.unknown blockquote.fatal { border-left-color: var(--slate); }
+.facing-pair blockquote.fatal .quote { font-size: 17.5px; }
+.evidence-more { margin-top: 10px; }
+.evidence-more summary {
+  cursor: pointer; color: var(--ink-2); font-size: 13px;
+  padding: 6px 0; list-style: none;
+}
+.evidence-more summary::-webkit-details-marker { display: none; }
+.evidence-more summary::before { content: "+ "; color: #6f695d; }
+.evidence-more[open] summary::before { content: "− "; }
+.evidence-more blockquote { margin-top: 12px; }
+
+/* coverage denominator ticks: footnote scale, never a score */
+.coverage-ticks {
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  margin-top: 12px; font-size: 12px; color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+.tick-row { display: inline-flex; gap: 3px; align-items: center; }
+.tick { display: inline-block; width: 10px; height: 3px; }
+.tick-read { background: var(--ink); }
+.tick-empty { border: 1px solid #6f695d; height: 5px; background: none; }
+.tick-failed {
+  height: 5px; border: 1px solid #855a14;
+  background: repeating-linear-gradient(45deg, #855a14 0 1px, transparent 1px 5px);
+}
+.unknown-bar {
+  position: relative; display: inline-block; width: 60px; height: 3px;
+  background: var(--rule); vertical-align: middle;
+}
+.unknown-fill { display: block; height: 100%; background: var(--slate); }
+.coverage-ticks.gate-fired .unknown-fill { background: #855a14; }
+.unknown-gate {
+  position: absolute; left: 20%; top: -3px; width: 1px; height: 9px;
+  background: var(--ink-2);
+}
+
+/* one next action per state */
+.next-step { margin: 18px 0 0; max-width: 66ch; color: var(--ink); }
+.next-label {
+  display: inline-block; margin-right: 10px; font-size: 11px;
+  letter-spacing: 0.13em; text-transform: uppercase; font-weight: 600;
+  color: #6f695d;
+}
+html[lang="ja"] .next-label { letter-spacing: 0.08em; text-transform: none; }
+.text-action {
+  background: none; border: 0; border-bottom: 1px solid var(--ink);
+  padding: 0 0 1px; cursor: pointer; font: inherit; color: var(--ink);
+}
+.text-action:hover { color: var(--ink-2); border-bottom-color: var(--ink-2); }
+.text-action:focus-visible, .evidence-more summary:focus-visible {
+  outline: 2px solid var(--slate); outline-offset: 2px;
+}
+.empty-path { color: var(--ink-2); max-width: 62ch; margin: 12px 0 0; font-size: 13.5px; }
+
+/* narrow: stack the facing pair, ledger wraps, figures never scroll */
+@media (max-width: 640px) {
+  .timeline-svg { min-width: 0; }
+  .facing-pair { grid-template-columns: 1fr; }
+  .facing-vs { padding: 2px 0 8px; text-align: left; }
+  .leg-ledger { grid-auto-flow: row; grid-template-columns: 1fr 1fr; }
+  .leg-cell + .leg-cell { border-left: 0; padding-left: 0; }
+  .leg-cell { border-top: 1px solid var(--rule); }
+  .entity-overlap { white-space: normal; }
+}
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; animation: none !important; }
 }

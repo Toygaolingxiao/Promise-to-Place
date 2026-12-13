@@ -1312,8 +1312,10 @@ function missingRecheckEvidenceLegs(card, freshClaims) {
   if (!evidenceDocs.length) {
     missing.push("the original finding evidence inventory");
   } else {
+    const titleKey = (t) => String(t || "").toLowerCase()
+      .replace(/\bv\d+\b/g, " ").replace(/[^a-z0-9]+/g, " ").trim().replace(/\s+/g, " ");
     for (const docTitle of evidenceDocs) {
-      if (!freshClaims.some((claim) => claim.docTitle === docTitle)) {
+      if (!freshClaims.some((claim) => titleKey(claim.docTitle) === titleKey(docTitle))) {
         missing.push(`accepted claims from original evidence document "${docTitle}"`);
       }
     }
