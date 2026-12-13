@@ -71,7 +71,7 @@ const STRINGS = {
     noFindingsComplete: "No contradiction of the kinds this engine checks was found in the named documents. That is not a statement that the plan is correct.",
     noFindingsIncomplete: "No finding is reported, but this review is incomplete.",
     emptyLabel: "Evidence board",
-    emptyTitle: "No review runs yet.",
+    emptyTitle: "Tasks green does not mean the plan holds.",
     emptyIntro: "This board shows the evidence behind each consistency review you run with the Promise to Place agent. To see it in action:",
     emptySteps: [
       "Open <strong>Rovo Chat</strong> and ask the <strong>promise-to-place</strong> agent to seed the Harbor Lights demo data into a Confluence space and a Jira project you choose.",
@@ -82,6 +82,13 @@ const STRINGS = {
     emptyNote: "Every task can be done and the plan can still not hold together. This board is where the disagreements between documents are laid out with their evidence.",
     verdictLabel: "Verdict",
     verdictConfirmed: (n) => `${n} confirmed ${n === 1 ? "conflict" : "conflicts"}`,
+    verdictParts: {
+      confirmed_conflict: (n) => `${n} confirmed ${n === 1 ? "conflict" : "conflicts"}`,
+      evidence_gap: (n) => `${n} evidence ${n === 1 ? "gap" : "gaps"}`,
+      needs_human: (n) => `${n} needs human judgement`,
+      unknown: (n) => `${n} unknown`,
+    },
+    incompletePrefix: "Incomplete — ",
     verdictMore: (n) => `+${n} more below`,
     verdictNone: "No confirmed conflict reported",
     verdictPending: "Review not checked yet",
@@ -114,6 +121,7 @@ const STRINGS = {
     copied: "Copied",
     copyFailed: "Copy failed — select the text and copy it manually.",
     demoPromptLabel: "Paste this into Rovo Chat",
+    emptyMotifLabel: "Sound check 12:30 to 13:30, doors open 13:00 — overlap 13:00 to 13:30.",
     footer: "Read-only. Findings close only when a fresh review of the edited sources no longer reproduces the contradiction and a human confirms — a Done issue never closes a finding by itself.",
     errorTitle: "Your runs could not be loaded.",
   },
@@ -176,7 +184,7 @@ const STRINGS = {
     noFindingsComplete: "指定された文書の中で、このエンジンが照合する種類の矛盾は見つかりませんでした。計画が正しいことを示すものではありません。",
     noFindingsIncomplete: "指摘事項はありませんが、このレビューは照合未完了です。",
     emptyLabel: "証拠ボード",
-    emptyTitle: "レビュー実行はまだありません。",
+    emptyTitle: "タスクが全部グリーンでも、計画が成り立つとは限りません。",
     emptyIntro: "このボードには、Promise to Place エージェントで実行した整合性レビューの証拠が表示されます。試す手順は次のとおりです。",
     emptySteps: [
       "<strong>Rovo Chat</strong> を開き、<strong>promise-to-place</strong> エージェントに、選択した Confluence スペースと Jira プロジェクトへ Harbor Lights のデモデータを投入するよう依頼します。",
@@ -187,6 +195,13 @@ const STRINGS = {
     emptyNote: "すべてのタスクが完了していても、計画全体が成り立つとは限りません。このボードでは、文書同士の食い違いを証拠とともに並べます。",
     verdictLabel: "判定",
     verdictConfirmed: (n) => `確認済みの矛盾 ${n} 件`,
+    verdictParts: {
+      confirmed_conflict: (n) => `確認済みの矛盾 ${n} 件`,
+      evidence_gap: (n) => `根拠の欠落 ${n} 件`,
+      needs_human: (n) => `人の判断が必要 ${n} 件`,
+      unknown: (n) => `未判定 ${n} 件`,
+    },
+    incompletePrefix: "照合未完了 — ",
     verdictMore: (n) => `他 ${n} 件は下記`,
     verdictNone: "確認済みの矛盾は報告されていません",
     verdictPending: "レビューはまだ照合されていません",
@@ -219,6 +234,7 @@ const STRINGS = {
     copied: "コピーしました",
     copyFailed: "コピーできませんでした — テキストを選択して手動でコピーしてください。",
     demoPromptLabel: "Rovo Chat に貼り付けてください",
+    emptyMotifLabel: "サウンドチェック 12:30–13:30、開場 13:00 — 重なり 13:00–13:30。",
     footer: "読み取り専用です。指摘事項は、修正後の出典を新たにレビューして矛盾が再現しなくなり、人が確認した場合にのみクローズします。課題が完了になっても、それだけでクローズすることはありません。",
     errorTitle: "レビュー実行を読み取れませんでした。",
   },
@@ -309,13 +325,13 @@ function timelineCompactHtml(finding, rows, overlap, hasOverlap, lo, hi, sem) {
       svg += `<rect x="${px - 3.5}" y="${cy - 14.5}" width="7" height="7" fill="#1c1b18" transform="rotate(45 ${px} ${cy - 11})"/>`;
     } else {
       const bx = x(r.parsed.start), bw = Math.max(2, +(x(r.parsed.end) - bx).toFixed(1));
-      svg += `<rect x="${bx}" y="${cy - 3.5}" width="${bw}" height="7" fill="#857a63"/>`;
+      svg += `<rect x="${bx}" y="${cy - 4.5}" width="${bw}" height="9" fill="#857a63"/>`;
       if (hasOverlap) {
         const os = Math.max(r.parsed.start, overlap.start);
         const oe = Math.min(r.parsed.end, overlap.end);
         if (oe > os) {
           const ox = x(os), ow = Math.max(2, +(x(oe) - ox).toFixed(1));
-          svg += `<rect x="${ox}" y="${cy - 5}" width="${ow}" height="10" fill="${sem}"/>`;
+          svg += `<rect x="${ox}" y="${cy - 6}" width="${ow}" height="12" fill="${sem}"/>`;
         }
       }
     }
@@ -328,8 +344,8 @@ function timelineCompactHtml(finding, rows, overlap, hasOverlap, lo, hi, sem) {
     svg += `<text x="${mid}" y="${by + 24}" text-anchor="middle" font-size="11.5" fill="${sem}" style="${mono}">${esc(t("overlap"))} ${esc(finding.overlap)}</text>`;
   }
   svg += `<line x1="${X0}" y1="${axisY}" x2="${X1}" y2="${axisY}" stroke="#e4ded2" stroke-width="1"/>`;
-  svg += `<text x="${X0}" y="${axisY + 17}" font-size="11" fill="#6f675a" style="${mono}">${fmtMin(lo)}</text>`;
-  svg += `<text x="${X1}" y="${axisY + 17}" text-anchor="end" font-size="11" fill="#6f675a" style="${mono}">${fmtMin(hi)}</text>`;
+  svg += `<text x="${X0}" y="${axisY + 17}" font-size="11" fill="#6f695d" style="${mono}">${fmtMin(lo)}</text>`;
+  svg += `<text x="${X1}" y="${axisY + 17}" text-anchor="end" font-size="11" fill="#6f695d" style="${mono}">${fmtMin(hi)}</text>`;
   const aria = rows.map((r) => `${r.label} ${r.value}`).join("; ") +
     (hasOverlap ? `; ${t("overlap")} ${finding.overlap}` : "");
   return `<div class="sub-block"><p class="sub-label"><span>${esc(t("timeline"))}</span></p>` +
@@ -381,13 +397,13 @@ function timelineHtml(finding) {
       svg += `<rect x="${px - 3.5}" y="${cy - 14.5}" width="7" height="7" fill="#1c1b18" transform="rotate(45 ${px} ${cy - 11})"/>`;
     } else {
       const bx = x(r.parsed.start), bw = Math.max(2, +(x(r.parsed.end) - bx).toFixed(1));
-      svg += `<rect x="${bx}" y="${cy - 3.5}" width="${bw}" height="7" fill="#857a63"/>`;
+      svg += `<rect x="${bx}" y="${cy - 4.5}" width="${bw}" height="9" fill="#857a63"/>`;
       if (hasOverlap) {
         const os = Math.max(r.parsed.start, overlap.start);
         const oe = Math.min(r.parsed.end, overlap.end);
         if (oe > os) {
           const ox = x(os), ow = Math.max(2, +(x(oe) - ox).toFixed(1));
-          svg += `<rect x="${ox}" y="${cy - 5}" width="${ow}" height="10" fill="${sem}"/>`;
+          svg += `<rect x="${ox}" y="${cy - 6}" width="${ow}" height="12" fill="${sem}"/>`;
         }
       }
     }
@@ -405,11 +421,11 @@ function timelineHtml(finding) {
   for (let tt = Math.ceil(lo / 30) * 30; tt <= hi; tt += 30) {
     svg += `<line x1="${x(tt)}" y1="${axisY}" x2="${x(tt)}" y2="${axisY + 5}" stroke="#c9c0ae" stroke-width="1"/>`;
     if (tt % 60 === 0 && tt > lo + 35 && tt < hi - 35) {
-      svg += `<text x="${x(tt)}" y="${axisY + 19}" text-anchor="middle" font-size="11" fill="#6f675a" style="${mono}">${fmtMin(tt)}</text>`;
+      svg += `<text x="${x(tt)}" y="${axisY + 19}" text-anchor="middle" font-size="11" fill="#6f695d" style="${mono}">${fmtMin(tt)}</text>`;
     }
   }
-  svg += `<text x="${X0}" y="${axisY + 19}" text-anchor="start" font-size="11" fill="#6f675a" style="${mono}">${fmtMin(lo)}</text>`;
-  svg += `<text x="${X1}" y="${axisY + 19}" text-anchor="end" font-size="11" fill="#6f675a" style="${mono}">${fmtMin(hi)}</text>`;
+  svg += `<text x="${X0}" y="${axisY + 19}" text-anchor="start" font-size="11" fill="#6f695d" style="${mono}">${fmtMin(lo)}</text>`;
+  svg += `<text x="${X1}" y="${axisY + 19}" text-anchor="end" font-size="11" fill="#6f695d" style="${mono}">${fmtMin(hi)}</text>`;
   const aria = rows.map((r) => `${r.label} ${r.value}`).join("; ") +
     (hasOverlap ? `; ${t("overlap")} ${finding.overlap}` : "");
   return `<div class="sub-block"><p class="sub-label"><span>${esc(t("timeline"))}</span></p>` +
@@ -510,7 +526,7 @@ function findingHtml(f) {
         : `<span class="issue-key">${esc(t("remediation", f.remediationIssueKey))}</span>`)
     : "";
   const overlap = f.overlap
-    ? ` <span class="entity-overlap">${esc(f.overlap)}</span>` : "";
+    ? ` — <span class="entity-overlap">${esc(f.overlap)}</span>` : "";
   return `<article class="finding ${group}">
     <div class="finding-no">${esc(f.findingId)}</div>
     <div class="finding-body">
@@ -570,23 +586,27 @@ function verdictStrip(run) {
   const confirmed = (run.findings || []).filter((f) => groupOf(f) === "confirmed_conflict");
   const complete = run.coverageStatus === "complete";
   const { line, reasons } = coverageFacts(run);
-  let headline;
+  // One counting statement, nothing more: no score, and no implication
+  // about anything the review did not check.
+  const parts = ["confirmed_conflict", "evidence_gap", "needs_human", "unknown"]
+    .filter((k) => counts[k] > 0)
+    .map((k) => {
+      const label = (STRINGS[lang].verdictParts || STRINGS.en.verdictParts)[k](counts[k]);
+      return k === "confirmed_conflict"
+        ? `<span class="verdict-count">${esc(label)}</span>` : esc(label);
+    });
+  let headline = parts.length ? parts.join(" · ") : esc(t("verdictNone"));
+  if (!complete) headline = `${esc(t("incompletePrefix"))}${headline}`;
   let sub = "";
   if (confirmed.length) {
     const first = confirmed[0];
-    headline = `<span class="verdict-count">${esc(t("verdictConfirmed", confirmed.length))}</span>`;
-    sub = `<p class="verdict-sub">${esc(first.entity)}${first.overlap ? ` · <span class="verdict-overlap">${esc(first.overlap)}</span>` : ""}` +
+    sub = `<p class="verdict-sub">${esc(first.entity)}${first.overlap ? ` — <span class="verdict-overlap">${esc(first.overlap)}</span>` : ""}` +
       (confirmed.length > 1 ? ` <span class="verdict-more">${esc(t("verdictMore", confirmed.length - 1))}</span>` : "") + `</p>`;
-  } else {
-    headline = esc(t("verdictNone"));
-    sub = `<p class="verdict-sub">${esc(complete ? t("ledeComplete") : t("ledeIncomplete"))}</p>`;
+  } else if (!complete) {
+    sub = `<p class="verdict-sub">${esc(t("ledeIncomplete"))}</p>`;
   }
-  const countsRow = ["confirmed_conflict", "evidence_gap", "needs_human", "unknown"]
-    .map((k) => `<span class="count-item count-${k}"><span class="count-no">${counts[k]}</span> ${esc(tMap("countLabels", k))}</span>`)
-    .join("");
   return `<section class="verdict"><p class="section-label"><span>${esc(t("verdictLabel"))}</span></p>` +
     `<p class="verdict-headline">${headline}</p>${sub}` +
-    `<p class="verdict-counts">${countsRow}</p>` +
     `<p class="verdict-coverage"><span class="dot ${complete ? "complete" : "incomplete"}"></span>` +
     `${esc(complete ? t("complete") : t("incomplete"))} · ${esc(line)}</p>` +
     (!complete && reasons.length
@@ -645,10 +665,32 @@ function runHtml(run) {
   return body;
 }
 
+
+// Static timeline motif for the empty state: the demo's own shape
+// (staff-only bar, red overlap, 13:00 tick) in the board's graphic
+// language, so the first screen shows what a finding looks like.
+function emptyMotifHtml() {
+  const sans = "font-family:-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif";
+  const mono = "font-family:ui-monospace,'SF Mono',Menlo,Consolas,monospace";
+  // Track 12:00–14:00 across x 8..552; 12:30=144, 13:00=280, 13:30=416.
+  return `<div class="empty-motif"><svg viewBox="0 0 560 64" width="100%" role="img" aria-label="${esc(t("emptyMotifLabel"))}">` +
+    `<line x1="8" y1="26" x2="552" y2="26" stroke="#e4ded2" stroke-width="1"/>` +
+    `<rect x="144" y="21.5" width="136" height="9" fill="#857a63"/>` +
+    `<rect x="280" y="20" width="136" height="12" fill="#b33a1f"/>` +
+    `<line x1="280" y1="12" x2="280" y2="40" stroke="#1c1b18" stroke-width="2"/>` +
+    `<rect x="276.5" y="5.5" width="7" height="7" fill="#1c1b18" transform="rotate(45 280 9)"/>` +
+    `<text x="144" y="56" text-anchor="middle" font-size="11" fill="#6f695d" style="${mono}">12:30</text>` +
+    `<text x="280" y="56" text-anchor="middle" font-size="11" fill="#1c1b18" style="${mono}">13:00</text>` +
+    `<text x="416" y="56" text-anchor="middle" font-size="11" fill="#b33a1f" style="${mono}">13:30</text>` +
+    `<text x="8" y="14" font-size="10.5" letter-spacing="1.1" fill="#57534a" style="${sans};text-transform:uppercase">${esc(tMap("windows", "staffOnly"))}</text>` +
+    `<text x="552" y="14" text-anchor="end" font-size="10.5" letter-spacing="1.1" fill="#57534a" style="${sans};text-transform:uppercase">${esc(tMap("windows", "public"))}</text>` +
+    `</svg></div>`;
+}
+
 function emptyStateHtml() {
   return `<section class="empty-lede"><p class="section-label"><span>${esc(t("emptyLabel"))}</span></p>` +
     `<p class="lede-status">${esc(t("emptyTitle"))}</p>` +
-    `<p>${esc(t("emptyIntro"))}</p></section>` +
+    `<p>${esc(t("emptyIntro"))}</p>${emptyMotifHtml()}</section>` +
     `<p class="empty-product-note">${esc(t("emptyProductNote"))}</p>` +
     `<ol class="steps">` +
     t("emptySteps").map((s, i) =>
