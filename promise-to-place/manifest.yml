@@ -33,11 +33,22 @@ modules:
         into the run (full text, structurally chunked, nothing truncated).
 
 
+        - ingest-scope: discovers and ingests a whole expected scope in
+        one action — by Confluence spaceKey (optional pageTitlePrefix),
+        Jira projectKey (optional issueSummaryPrefix), and/or explicit
+        pageIdsJson / issueKeysJson. It records expectedDocIds before
+        reading, so missing documents make coverage incomplete.
+
+
         - get-run-chunks: returns the stored chunks of one ingested
-        document for you to read.
+        document for you to read. get-run-chunks-batch returns every
+        expected document's chunks in one action (docIdsJson optional).
 
 
-        - submit-claims: submits the claims you extracted from one document
+        - submit-claims-batch: submits claims for many documents in one
+        action as batchesJson, a JSON array of {docId, claims}. Prefer
+        this for a scope review. submit-claims remains for one document:
+        it submits the claims you extracted from one document
         as a JSON array in the claimsJson input. Each claim is an object
         {type, entity, quote}, plus subject, dependsOn, targetEntity and
         serviceEntity when the text states those links. The server verifies
@@ -88,13 +99,28 @@ modules:
         1. Call start-review-run with a short label and keep the runId.
 
 
-        2. Ingest every named page and issue into the run. If any ingest
-        fails, tell the user which document failed and that the review will
-        be incomplete; continue with the rest only if the user agrees.
+        2. Ingest the scope in ONE ingest-scope call whenever the user
+        names a Confluence space, a Jira project, a seeded demo, or a set
+        of page IDs / issue keys: pass spaceKey and/or projectKey with
+        pageTitlePrefix / issueSummaryPrefix when only part of a space or
+        project is in scope, or pass the explicit IDs as pageIdsJson /
+        issueKeysJson. For the seeded Harbor Lights demo, seed first,
+        then ingest-scope with the page IDs and issue keys seed-demo-data
+        returned (all of them for the whole demo, or the named subset for
+        one scene) — do not rely on search indexing having caught up with
+        just-created pages. Use spaceKey/projectKey search for an existing
+        space or project the user names.
+        Only fall back to one-by-one ingest for a single named document.
+        If ingest-scope returns partial, scopeFailures, failures, or
+        missingExpectedDocuments, tell the user exactly which expected
+        documents are missing and that the review will be incomplete;
+        continue with the rest only if the user agrees.
 
 
-        3. For each ingested document, call get-run-chunks and read ALL of
-        its chunks.
+        3. Call get-run-chunks-batch ONCE for the expected scope and read
+        ALL chunks of every returned document. If it reports
+        missingDocIds, name them and treat the review as incomplete.
+        Use get-run-chunks only to re-read one document.
 
 
         4. Extract claims from the chunk text. A claim is one checkable
@@ -128,9 +154,10 @@ modules:
         that list: if a document in scope states contracted hours or
         call-out terms and you have submitted no service_window claim
         for it, go back and extract it. Submitting only a handful of
-        claims for a multi-document scope is a sign legs were missed. Submit each
-        document's claims with submit-claims, and report any rejected
-        claims to the user.
+        claims for a multi-document scope is a sign legs were missed. Submit
+        every document's claims together with ONE submit-claims-batch call
+        (batchesJson: [{docId, claims}, ...]), and report any rejected
+        claims or failed batches to the user by document.
 
 
         5. Call run-checks. Present its reportMarkdown exactly as returned,
@@ -162,8 +189,9 @@ modules:
 
 
         7. If run-checks returns coverageStatus "incomplete", state clearly
-        that the review is INCOMPLETE and name the coverage reasons: failed
-        documents, documents with no accepted claims, or the unknown gate.
+        that the review is INCOMPLETE and name the coverage reasons: missing
+        expected documents, scope-discovery failures, failed documents,
+        documents with no accepted claims, or the unknown gate.
         If the coverage block reports unknownGateFired true, the review is
         incomplete because too many extracted items could not be classified
         from their quotes (unknownShare above 0.20): say that, report the
@@ -197,10 +225,10 @@ modules:
         the finding; only on their explicit yes call confirm-close-finding.
 
       conversationStarters:
-        - Run a consistency review of these Confluence pages and Jira issues
+        - Run a consistency review of this Confluence space and Jira project
         - Check whether this event plan contradicts itself
         - Re-check a finding after the source documents changed
-        - Seed the Harbor Lights demo data into my space and project
+        - Seed the Harbor Lights demo data, then review the seeded scope
       actions:
         - fetch-jira-issue
         - fetch-confluence-page
@@ -208,8 +236,11 @@ modules:
         - start-review-run
         - ingest-confluence-page
         - ingest-jira-issue
+        - ingest-scope
         - get-run-chunks
+        - get-run-chunks-batch
         - submit-claims
+        - submit-claims-batch
         - run-checks
         - get-run-findings
         - issue-approval-token
@@ -392,6 +423,104 @@ modules:
           required: true
           description: |
             "A JSON array of claim objects: {type, entity, quote, subject?, dependsOn?, targetEntity?, serviceEntity?}. type is one of public_promise, time_use, access_rule, assignment, decision_status, responsibility, dependency, availability, service_window. quote must be the exact verbatim text from the document."
+    - key: ingest-scope
+      name: Ingest a whole review scope
+      function: ingestScope
+      actionVerb: CREATE
+      description: >
+        Discovers and ingests the expected review scope in one action, as
+        the user: Confluence pages by spaceKey (optional pageTitlePrefix),
+        Jira issues by projectKey (optional issueSummaryPrefix), and/or
+        explicit pageIdsJson / issueKeysJson. Records expectedDocIds on
+        the run before reading, ingests every expected document, and
+        returns the document list plus per-item failures. Missing expected
+        documents make coverage incomplete.
+      inputs:
+        runId:
+          title: Run ID
+          type: string
+          required: true
+          description: |
+            "The runId returned by start-review-run"
+        spaceKey:
+          title: Confluence space key
+          type: string
+          required: false
+          description: |
+            "Ingest pages from this Confluence space, for example HLDEMO"
+        projectKey:
+          title: Jira project key
+          type: string
+          required: false
+          description: |
+            "Ingest issues from this Jira project, for example PTP"
+        pageTitlePrefix:
+          title: Page title prefix
+          type: string
+          required: false
+          description: |
+            "Only pages whose title starts with this prefix are in scope, for example HL Demo"
+        issueSummaryPrefix:
+          title: Issue summary prefix
+          type: string
+          required: false
+          description: |
+            "Only issues whose summary starts with this prefix are in scope, for example [HL-"
+        pageIdsJson:
+          title: Page IDs JSON
+          type: string
+          required: false
+          description: |
+            "A JSON array of explicit Confluence page IDs to include in the expected scope"
+        issueKeysJson:
+          title: Issue keys JSON
+          type: string
+          required: false
+          description: |
+            "A JSON array of explicit Jira issue keys to include in the expected scope"
+    - key: get-run-chunks-batch
+      name: Get chunks for the whole scope
+      function: getRunChunksBatch
+      actionVerb: GET
+      description: >
+        Returns the stored chunks of every expected document in a review
+        run in one action (or only the docIdsJson documents when given),
+        naming any expected documents whose chunks are missing.
+      inputs:
+        runId:
+          title: Run ID
+          type: string
+          required: true
+          description: |
+            "The runId returned by start-review-run"
+        docIdsJson:
+          title: Document IDs JSON
+          type: string
+          required: false
+          description: |
+            "Optional JSON array of docIds to read; omit to read the whole expected scope"
+    - key: submit-claims-batch
+      name: Submit extracted claims for the whole scope
+      function: submitClaimsBatch
+      actionVerb: CREATE
+      description: >
+        Submits extracted claims for many ingested documents in one
+        action. The server verifies each quote verbatim against its own
+        document and reports accepted, rejected and duplicate claims per
+        document; a failed batch never silently drops its claims.
+      inputs:
+        runId:
+          title: Run ID
+          type: string
+          required: true
+          description: |
+            "The runId returned by start-review-run"
+        batchesJson:
+          title: Claim batches JSON
+          type: string
+          required: true
+          description: |
+            "A JSON array of {docId, claims} batches. Each claim is {type, entity, quote, subject?, dependsOn?, targetEntity?, serviceEntity?} with quote copied verbatim from that docId's chunks."
     - key: run-checks
       name: Run the consistency checks
       function: runChecks
@@ -562,10 +691,16 @@ modules:
       handler: index.ingestConfluencePage
     - key: ingestJiraIssue
       handler: index.ingestJiraIssue
+    - key: ingestScope
+      handler: index.ingestScope
     - key: getRunChunks
       handler: index.getRunChunks
+    - key: getRunChunksBatch
+      handler: index.getRunChunksBatch
     - key: submitClaims
       handler: index.submitClaims
+    - key: submitClaimsBatch
+      handler: index.submitClaimsBatch
     - key: runChecks
       handler: index.runChecks
     - key: getRunFindings
