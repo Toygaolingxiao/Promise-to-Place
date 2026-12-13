@@ -5,11 +5,11 @@
   --paper: #faf7f1;
   --ink: #1c1b18;
   --ink-2: #57534a;
-  --ink-3: #8a8378;
+  --ink-3: #6f675a;   /* >= 4.5:1 on paper at small sizes */
   --rule: #e4ded2;
   --rule-strong: #cfc6b4;
   --red: #b33a1f;        /* confirmed conflict + overlap only */
-  --amber: #9a6a1c;      /* evidence gap / incomplete */
+  --amber: #855a14;   /* >= 4.5:1 on paper at small sizes */      /* evidence gap / incomplete */
   --slate: #5b6470;      /* needs human judgement */
   --green: #3e7a4e;      /* complete indicator only */
   --serif: Charter, "Bitstream Charter", Georgia, "Times New Roman", serif;
@@ -160,8 +160,8 @@ h1 {
 .missing li::before { content: "—"; position: absolute; left: 0; color: var(--ink-3); }
 
 /* ---------- timeline: inline SVG, scales at any iframe width ---------- */
-.timeline-wrap { overflow-x: auto; }
-.timeline-svg { display: block; width: 100%; min-width: 560px; height: auto; }
+.timeline-wrap { overflow: visible; }
+.timeline-svg { display: block; width: 100%; height: auto; }
 
 /* ---------- evidence ---------- */
 .evidence { margin-top: 26px; }
@@ -339,4 +339,130 @@ html[lang="ja"] .finding-meta, html[lang="ja"] blockquote .source {
 /* shell padding at live iframe widths (2026-12-12) */
 @media (max-width: 1000px) {
   .shell { padding: 40px 28px 64px; column-gap: 40px; }
+}
+
+/* ---------- first-glance verdict + impact pass (2026-12-13) ---------- */
+/* Verdict strip: the answer first, coverage demoted to a status line. */
+.verdict { border-top: 2px solid var(--ink); padding-top: 20px; margin-bottom: 8px; }
+.verdict-headline {
+  font-family: var(--serif); font-weight: 500;
+  font-size: 31px; line-height: 1.18; letter-spacing: -0.01em;
+  margin: 0; max-width: 30em;
+}
+.verdict-headline .verdict-count { color: var(--red); }
+.verdict-headline .dot { width: 9px; height: 9px; }
+.verdict-sub {
+  font-family: var(--serif); font-size: 19px; line-height: 1.4;
+  margin: 8px 0 0; color: var(--ink);
+}
+.verdict-sub .verdict-overlap { font-family: var(--mono); font-size: 16px; color: var(--red); }
+.verdict-sub .verdict-more { color: var(--ink-2); font-size: 15px; }
+.verdict-counts {
+  display: flex; flex-wrap: wrap; gap: 6px 22px;
+  margin: 16px 0 0; padding: 9px 0;
+  border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule);
+  font-size: 11.5px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink-2);
+}
+.verdict-counts .count-no { font-family: var(--mono); font-size: 13px; letter-spacing: 0; }
+.count-confirmed_conflict .count-no { color: var(--red); font-weight: 700; }
+.count-evidence_gap .count-no { color: var(--amber); font-weight: 700; }
+.count-needs_human .count-no { color: var(--slate); font-weight: 700; }
+.verdict-coverage { color: var(--ink-2); font-size: 12.5px; margin: 12px 0 0; font-variant-numeric: tabular-nums; }
+.verdict-actions { margin: 14px 0 0; }
+html[lang="ja"] .verdict-headline, html[lang="ja"] .verdict-sub {
+  font-family: "Hiragino Mincho ProN", "Yu Mincho", "Noto Serif JP", var(--serif);
+}
+html[lang="ja"] .verdict-counts { letter-spacing: 0.04em; text-transform: none; }
+
+/* Coverage document list: title + version + claim count. */
+.coverage-docs { margin-top: 30px; }
+.doc-list {
+  list-style: none; margin: 0; padding: 0;
+  display: grid; grid-template-columns: 1fr 1fr; column-gap: 44px;
+}
+.doc-list li {
+  display: flex; justify-content: space-between; gap: 16px; align-items: baseline;
+  padding: 6px 0; border-top: 1px solid var(--rule); min-width: 0;
+}
+.doc-list .doc-title { color: var(--ink); font-size: 13px; overflow-wrap: anywhere; }
+.doc-list .doc-meta {
+  font-family: var(--mono); font-size: 11.5px; color: var(--ink-2);
+  white-space: nowrap; font-variant-numeric: tabular-nums;
+}
+@media (max-width: 760px) { .doc-list { grid-template-columns: 1fr; } }
+
+/* Finding headline carries the overlap; timeline follows immediately. */
+.entity .entity-overlap {
+  font-family: var(--mono); font-size: 15px; letter-spacing: 0.02em;
+  color: var(--ink-2); white-space: nowrap;
+}
+.finding.confirmed_conflict .entity-overlap { color: var(--red); }
+.finding .sub-block { margin-top: 20px; }
+
+/* Evidence roles + folding beyond the first two quotes. */
+.evidence-role {
+  font-size: 10.5px; letter-spacing: 0.14em; text-transform: uppercase;
+  font-weight: 700; margin-bottom: 5px; color: var(--ink-2);
+}
+.evidence-role.role-promise { color: var(--slate); }
+.evidence-role.role-conflicting { color: var(--red); }
+.evidence-role.role-rule { color: var(--ink); }
+.evidence-role.role-gap { color: var(--amber); }
+html[lang="ja"] .evidence-role { letter-spacing: 0.06em; text-transform: none; }
+.evidence-more { margin-top: 4px; }
+.evidence-more summary {
+  cursor: pointer; color: var(--ink-2); font-size: 12.5px;
+  letter-spacing: 0.06em; padding: 6px 0; list-style-position: outside;
+}
+.evidence-more summary:hover { color: var(--ink); }
+.evidence-more[open] summary { margin-bottom: 14px; }
+
+/* Next action + downgrade note: state is never shown without a step. */
+.next-action, .downgrade-note { margin: 16px 0 0; max-width: 66ch; color: var(--ink-2); }
+.next-label {
+  font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase;
+  font-weight: 700; color: var(--ink); margin-right: 6px;
+}
+html[lang="ja"] .next-label { letter-spacing: 0.06em; text-transform: none; }
+.downgrade-note { border-left: 2px solid var(--slate); padding-left: 16px; }
+.finding-meta a.issue-key { color: var(--ink-2); text-decoration: underline; text-underline-offset: 3px; }
+.finding-meta a.issue-key:hover { color: var(--ink); }
+
+/* Empty-state copyable prompt + quiet text buttons. */
+.prompt-block { margin-top: 34px; max-width: 640px; }
+.prompt-text {
+  font-family: var(--mono); font-size: 13px; line-height: 1.7;
+  background: #f3eee3; border: 1px solid var(--rule-strong);
+  padding: 16px 18px; margin: 0; color: var(--ink); overflow-wrap: anywhere;
+}
+.prompt-actions { display: flex; flex-wrap: wrap; gap: 8px 22px; align-items: baseline; margin: 12px 0 0; }
+.text-button {
+  background: none; border: 0; padding: 2px 0; cursor: pointer;
+  font: inherit; font-size: 13px; font-weight: 600; color: var(--ink);
+  border-bottom: 1px solid var(--ink);
+}
+.text-button:hover { color: var(--red); border-bottom-color: var(--red); }
+.copy-feedback { color: var(--ink-2); font-size: 12.5px; }
+
+/* Visible keyboard focus everywhere interactive. */
+button:focus-visible, a:focus-visible, summary:focus-visible {
+  outline: 2px solid var(--slate); outline-offset: 3px;
+}
+
+/* <=1000px: rail compresses into a top summary band. */
+@media (max-width: 1000px) {
+  .shell { grid-template-columns: 1fr; row-gap: 34px; padding: 36px 28px 64px; }
+  .rail { position: static; border-bottom: 1px solid var(--rule-strong); padding-bottom: 22px; }
+  .rail .eyebrow { margin-bottom: 8px; }
+  .rail h1 { font-size: 25px; margin-bottom: 6px; }
+  .rail h1 br { display: none; }
+  .rail .tagline { max-width: 62ch; }
+  .lang-toggle { margin-top: 12px; }
+  .rail-rule { display: none; }
+  .run-list { margin-top: 20px; display: flex; flex-wrap: wrap; gap: 0 28px; }
+  .run-list .rail-head { flex-basis: 100%; }
+  .run-entry { flex: 1 1 190px; width: auto; }
+  .run-entry.active { width: auto; margin-left: 0; padding-left: 8px; }
+  .rail-coverage { margin-top: 20px; border-top: 1px solid var(--rule); padding-top: 14px; }
+  .verdict-headline { font-size: 27px; }
 }
