@@ -11,9 +11,9 @@ denominators and come from records in this repository.
 
 Promise to Place [final name decision pending — working title]
 
-## Elevator pitch (165 characters)
+## Elevator pitch (145 characters)
 
-An evidence-driven consistency-review agent for event projects: it finds the cross-team conflicts where every task is done, but the plan still doesn't hold together.
+Every task is done, but the plan still doesn't hold together. Promise to Place is an evidence-driven consistency-review agent for event projects.
 
 ## Project Story (v1)
 
