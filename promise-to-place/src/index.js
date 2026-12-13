@@ -716,6 +716,12 @@ export async function runChecks(payload) {
   const cards = evidenceCards(claims, gated.findings);
   const documentsWithNoClaims = docs.filter((d) => d.claims === 0);
   const coverageReasons = [];
+  // A review that read nothing, accepted nothing, or had claims rejected
+  // by the quote gate is never "complete": reporting no contradiction on
+  // an empty or partially rejected claim set would be a false clean.
+  if (docs.length === 0) coverageReasons.push("no_documents_ingested");
+  if (gated.totalClaims === 0) coverageReasons.push("no_accepted_claims");
+  if ((run.rejectedClaims || []).length) coverageReasons.push("claims_rejected_by_quote_gate");
   if ((run.failures || []).length) coverageReasons.push("failed_document_reads");
   if (gated.gateFired) coverageReasons.push("unknown_share_above_threshold");
   if (documentsWithNoClaims.length) coverageReasons.push("documents_with_no_accepted_claims");
@@ -764,10 +770,30 @@ export async function getRunFindings(payload) {
   const cards = (await kvs.get(`${prefix}:run:${runId}:findings`)) || [];
   const claims = (await kvs.get(`${prefix}:run:${runId}:claims`)) || [];
   const storedCoverage = await kvs.get(`${prefix}:run:${runId}:coverage`);
+  if (!storedCoverage) {
+    // Checks have not run: say so. Never report a not-yet-run review as
+    // complete with zero findings.
+    return {
+      status: "not_run",
+      coverageStatus: "incomplete",
+      failures: run.failures || [],
+      totalClaims: claims.length,
+      coverage: null,
+      documents: run.docIds,
+      findings: [],
+      reportMarkdown: buildReviewReport({
+        coverageStatus: "not_run",
+        coverage: { documents: [], totalClaims: claims.length, coverageReasons: ["checks_not_run"] },
+        failures: run.failures || [],
+        findings: [],
+      }),
+    };
+  }
   const coverageStatus =
+    (storedCoverage.coverageReasons || []).length > 0 ||
     (run.failures || []).length > 0 ||
-    storedCoverage?.unknownGateFired ||
-    (storedCoverage?.documentsWithNoClaims || []).length > 0
+    storedCoverage.unknownGateFired ||
+    (storedCoverage.documentsWithNoClaims || []).length > 0
       ? "incomplete"
       : "complete";
   return {
@@ -841,6 +867,8 @@ export async function recheckFinding(payload) {
   if ((recheckRun.failures || []).length) recheckProblems.push("the fresh review has failed document reads");
   if (freshCoverage?.unknownGateFired) recheckProblems.push("the fresh review exceeded the unknown-share threshold");
   if ((freshCoverage?.documentsWithNoClaims || []).length) recheckProblems.push("the fresh review extracted no accepted claims from at least one document");
+  if ((freshCoverage?.coverageReasons || []).includes("no_documents_ingested")) recheckProblems.push("the fresh review ingested no documents");
+  if ((freshCoverage?.coverageReasons || []).includes("no_accepted_claims")) recheckProblems.push("the fresh review accepted no claims");
   if (missingDocs.length) recheckProblems.push(`the fresh review does not cover the original documents: ${missingDocs.join(", ")}`);
   if (recheckProblems.length) {
     const state = {
@@ -1040,7 +1068,8 @@ export async function getDashboardData(payload) {
     const coverage = (await kvs.get(`${prefix}:run:${entry.runId}:coverage`)) || null;
     const coverageStatus = !coverage
       ? null
-      : (run.failures || []).length > 0 ||
+      : (coverage.coverageReasons || []).length > 0 ||
+          (run.failures || []).length > 0 ||
           coverage.unknownGateFired ||
           (coverage.documentsWithNoClaims || []).length > 0
         ? "incomplete"
