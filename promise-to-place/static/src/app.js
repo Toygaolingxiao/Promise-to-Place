@@ -80,6 +80,54 @@ const STRINGS = {
     ],
     emptyProductNote: "Runs are stored per product: a review you run from Jira appears on the Jira board, and a review you run from Confluence appears on the Confluence board. If you ran the review in the other product, open the Promise to Place board there — this board cannot see the other product's runs.",
     emptyNote: "Every task can be done and the plan can still not hold together. This board is where the disagreements between documents are laid out with their evidence.",
+    feasibleWindow: "No feasible setup window",
+    deliveriesOnly: "deliveries only",
+    versus: "vs",
+    moreQuotes: (n, roles) => `+${n} more quote${n === 1 ? "" : "s"}${roles ? ` — ${roles}` : ""}`,
+    roles: {
+      promise: "Promise", staffUse: "Staff-only use", rule: "Rule", use: "Scheduled use",
+      booking: "Booking", move: "Move / dependency", setup: "Setup need",
+      service: "Service window", callOut: "Call-out", assumption: "Assumption",
+      decision: "Decision", onlyAccess: "Only step-free entrance",
+      deliveriesElsewhere: "Deliveries elsewhere", keyHolder: "Key holder",
+      namedHolder: "Named holder", keyRole: "Key role", verification: "Verification",
+      evidence: "Evidence",
+    },
+    legs: {
+      decision: "Decision", roomBooked: "Room booked", technician: "Technician hours",
+      callOut: "Call-out booked", setupBasis: "Setup basis",
+      onlyStepFree: "Only step-free entrance", deliveriesElsewhere: "Deliveries routed elsewhere",
+      promised: "Promised open", lockedRule: "Locked by default",
+      keyHolder: "Key holder", namedHolder: "Named key holder",
+      guidesHoldKeys: "Guides hold keys", routeVerified: "Route verified",
+    },
+    legStatus: {
+      documented: "✓ documented", negated: "✗ not booked", assumed: "— assumption",
+      missing: "? not documented", absent: "✗ absent",
+    },
+    nextLabel: "Next",
+    nextByState: {
+      closed: "No action needed — keep the edited sources as the record.",
+      pending_close: "Confirm the closure in Rovo Chat; the finding does not close itself.",
+      needs_recheck: "Run a fresh review of the edited sources, then re-check this finding.",
+    },
+    nextConfirmed: "Choose which source changes, then approve a remediation issue in Rovo Chat.",
+    nextGap: "Book or document the missing arrangement — or change the plan so it no longer assumes it.",
+    nextNeedsHuman: (leg) => leg
+      ? `Supply the missing leg — ${leg} — in the source documents, then re-run the review.`
+      : "Supply the missing evidence in the source documents, then re-run the review.",
+    nextUnknown: "Extraction was too thin to confirm — re-run the review or narrow the scope.",
+    nextPending: "Ask the agent to finish the review, or wait — this board refreshes itself once.",
+    nextIncomplete: (what) => what
+      ? `Supply or fix ${what}, then re-run the review.`
+      : "Supply the missing documents or retry the review.",
+    nextNoFindings: "Try the rain-plan scope next — a different shape of problem, checked the same way.",
+    nextEmpty: "Send the demo review prompt in Rovo Chat — about two minutes to the first finding.",
+    nextEmptyPath: "Board path: Jira or Confluence top bar → Apps → Promise to Place. Runs stay in the product they were run from.",
+    retry: "Retry",
+    refresh: "Refresh",
+    unknownGateTick: "20% gate",
+    coverageTicks: (read, attempted) => `${read}/${attempted} documents`,
     footer: "Read-only. Findings close only when a fresh review of the edited sources no longer reproduces the contradiction and a human confirms — a Done issue never closes a finding by itself.",
     errorTitle: "Your runs could not be loaded.",
   },
@@ -151,6 +199,54 @@ const STRINGS = {
     ],
     emptyProductNote: "レビュー実行は製品ごとに保存されます。Jira から実行したレビューは Jira のボードに、Confluence から実行したレビューは Confluence のボードに表示されます。もう一方の製品で実行した場合は、そちらの Promise to Place ボードを開いてください。このボードからは他製品の実行は見えません。",
     emptyNote: "すべてのタスクが完了していても、計画全体が成り立つとは限りません。このボードでは、文書同士の食い違いを証拠とともに並べます。",
+    feasibleWindow: "設営可能な時間帯がありません",
+    deliveriesOnly: "配送時のみ",
+    versus: "対",
+    moreQuotes: (n, roles) => `引用をあと ${n} 件表示${roles ? ` — ${roles}` : ""}`,
+    roles: {
+      promise: "公表内容", staffUse: "スタッフのみの利用", rule: "規則", use: "予定利用",
+      booking: "予約", move: "移動・依存関係", setup: "設営の必要性",
+      service: "契約時間帯", callOut: "時間外対応", assumption: "前提",
+      decision: "判断", onlyAccess: "唯一の段差なし入口",
+      deliveriesElsewhere: "配送は別経路", keyHolder: "鍵の保持者",
+      namedHolder: "記名された保持者", keyRole: "鍵を持つ役割", verification: "実地確認",
+      evidence: "証拠",
+    },
+    legs: {
+      decision: "判断", roomBooked: "会場予約", technician: "技術者の契約時間",
+      callOut: "時間外対応の予約", setupBasis: "設営の根拠",
+      onlyStepFree: "唯一の段差なし入口", deliveriesElsewhere: "配送は別経路",
+      promised: "常時開放の公表", lockedRule: "原則施錠",
+      keyHolder: "鍵の保持者", namedHolder: "記名された保持者",
+      guidesHoldKeys: "案内係が鍵を保持", routeVerified: "経路の実地確認",
+    },
+    legStatus: {
+      documented: "✓ 記録あり", negated: "✗ 予約なし", assumed: "— 前提のみ",
+      missing: "? 記録なし", absent: "✗ なし",
+    },
+    nextLabel: "次の一手",
+    nextByState: {
+      closed: "対応は不要です。修正後の出典を記録として残してください。",
+      pending_close: "Rovo Chat でクローズを確認してください。自動では閉じません。",
+      needs_recheck: "修正後の出典を新たにレビューし、この指摘を再照合してください。",
+    },
+    nextConfirmed: "どちらの出典を変えるか決め、Rovo Chat で対応課題を承認してください。",
+    nextGap: "不足している手配を予約・記録するか、前提に依存しない計画へ変更してください。",
+    nextNeedsHuman: (leg) => leg
+      ? `不足している根拠（${leg}）を出典文書に補い、レビューを再実行してください。`
+      : "不足している根拠を出典文書に補い、レビューを再実行してください。",
+    nextUnknown: "抽出が薄く確定できません。レビューを再実行するか、範囲を絞ってください。",
+    nextPending: "エージェントにレビューの完了を依頼するか、そのままお待ちください。このボードは一度自動更新します。",
+    nextIncomplete: (what) => what
+      ? `${what} を補うか修正し、レビューを再実行してください。`
+      : "不足している文書を補うか、レビューを再試行してください。",
+    nextNoFindings: "次に雨天代替案の範囲も試してください。別の形の問題を同じ方法で照合します。",
+    nextEmpty: "Rovo Chat でデモレビューのプロンプトを送ってください。最初の指摘まで約2分です。",
+    nextEmptyPath: "ボードの場所：Jira または Confluence 上部バー → Apps → Promise to Place。実行結果は実行した製品側に残ります。",
+    retry: "再試行",
+    refresh: "再読み込み",
+    unknownGateTick: "20% の基準",
+    coverageTicks: (read, attempted) => `文書 ${read}/${attempted} 件`,
     footer: "読み取り専用です。指摘事項は、修正後の出典を新たにレビューして矛盾が再現しなくなり、人が確認した場合にのみクローズします。課題が完了になっても、それだけでクローズすることはありません。",
     errorTitle: "レビュー実行を読み取れませんでした。",
   },
@@ -206,6 +302,257 @@ const TL_SEMANTIC = {
   needs_human: "#5b6470",
   unknown: "#5b6470",
 };
+
+// ---------- one-second figures + evidence relations (UX spec 2026-12-13) ----------
+// B: feasible-window axis + leg ledger. C: promise/rule facing bars.
+// Facing evidence pair. All pure-frontend over the existing windows /
+// evidence / missing contract; no core change. Red stays confirmed-only.
+const FIG_AMBER = "#855a14";
+const FIG_RED = "#b33a1f";
+const FIG_SLATE = "#5b6470";
+const FIG_INK = "#1c1b18";
+const FIG_BAR = "#857a63";
+const FIG_SANS = "font-family:-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif";
+const FIG_MONO = "font-family:ui-monospace,'SF Mono',Menlo,Consolas,monospace";
+
+function dedupeEvidence(f) {
+  const seen = new Set();
+  return (f.evidence || []).filter((e) => {
+    const key = `${e.quote || ""}|${e.docTitle || ""}|${e.docVersion || ""}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+const ROLE_KEYS = {
+  audience_overlap: ["promise", "staffUse", "rule"],
+  booked_space_conflict: ["use", "booking", "move"],
+  dependency_evidence_gap: ["setup", "booking", "service", "callOut", "assumption", "decision"],
+  dependency_chain_incomplete: ["setup", "booking", "service", "callOut", "assumption", "decision"],
+  access_promise_conflict: ["promise", "rule", "onlyAccess", "deliveriesElsewhere"],
+  access_promise_chain_incomplete: ["promise", "rule", "onlyAccess", "deliveriesElsewhere"],
+  access_operability_gap: ["keyHolder", "namedHolder", "keyRole", "verification"],
+  access_operability_chain_incomplete: ["keyHolder", "namedHolder", "keyRole", "verification"],
+};
+function roleLabel(f, i) {
+  const key = (ROLE_KEYS[f.kind] || [])[i] || "evidence";
+  return tMap("roles", key);
+}
+// Facing pair indices [left, right]; right is the deciding sentence.
+const FACING_PAIRS = {
+  audience_overlap: [0, 2],
+  booked_space_conflict: [0, 1],
+  access_promise_conflict: [0, 1],
+  access_promise_chain_incomplete: [0, 1],
+};
+
+function evidenceQuoteHtml(f, e, i, extraClass) {
+  return `<blockquote class="${extraClass || ""}">` +
+    `<div class="evidence-role">${esc(roleLabel(f, i))}</div>` +
+    `<div class="quote">“${esc(String(e.quote || "").replace(/\s+/g, " ").trim())}”</div>` +
+    `<div class="source">${esc(e.docTitle || t("unknownDocument"))}${e.docVersion ? ` · ${esc(e.docVersion)}` : ""}</div></blockquote>`;
+}
+
+function evidenceHtml(f) {
+  const evidence = dedupeEvidence(f);
+  if (!evidence.length) return "";
+  const group = groupOf(f);
+  const pair = FACING_PAIRS[f.kind];
+  let inner = "";
+  if (pair && evidence[pair[0]] && evidence[pair[1]]) {
+    const used = new Set(pair);
+    inner += `<div class="facing-pair ${group}">` +
+      `<div class="facing-side">${evidenceQuoteHtml(f, evidence[pair[0]], pair[0], "facing-left")}</div>` +
+      `<div class="facing-vs" aria-hidden="true">${esc(t("versus"))}</div>` +
+      `<div class="facing-side">${evidenceQuoteHtml(f, evidence[pair[1]], pair[1], "facing-right fatal")}</div></div>`;
+    const rest = evidence.map((e, i) => [e, i]).filter(([, i]) => !used.has(i));
+    if (rest.length) {
+      const roles = rest.map(([, i]) => roleLabel(f, i)).join(", ");
+      inner += `<details class="evidence-more"><summary>${esc(t("moreQuotes", rest.length, roles))}</summary>` +
+        rest.map(([e, i]) => evidenceQuoteHtml(f, e, i)).join("") + `</details>`;
+    }
+  } else {
+    inner = evidence.map((e, i) => evidenceQuoteHtml(f, e, i)).join("");
+  }
+  return `<div class="evidence sub-block"><p class="sub-label"><span>${esc(t("evidence"))}</span></p>${inner}</div>`;
+}
+
+function legCell(labelKey, status) {
+  return `<div class="leg-cell leg-${status}"><span class="leg-label">${esc(tMap("legs", labelKey))}</span>` +
+    `<span class="leg-status">${esc(tMap("legStatus", status))}</span></div>`;
+}
+function legLedgerHtml(cells) {
+  if (!cells.length) return "";
+  return `<div class="leg-ledger" role="list">${cells.join("")}</div>`;
+}
+function missingHas(f, re) {
+  return (f.missing || []).some((m) => re.test(String(m)));
+}
+function evidenceHas(f, re) {
+  return dedupeEvidence(f).some((e) => re.test(String(e.quote || "")));
+}
+
+function dependencyLegsHtml(f) {
+  const w = f.windows || {};
+  const callOutMissing = missingHas(f, /call-out/i);
+  const callOutNegated = !callOutMissing &&
+    (f.kind === "dependency_evidence_gap" ||
+     evidenceHas(f, /outside those hours|not currently booked|separate arrangement/i));
+  const basisMissing = missingHas(f, /basis/i);
+  return legLedgerHtml([
+    legCell("decision", w.decisionBy ? "documented" : "missing"),
+    legCell("roomBooked", w.roomBooked ? "documented" : "missing"),
+    legCell("technician", w.serviceWindow ? "documented" : "missing"),
+    legCell("callOut", callOutNegated ? "negated" : "missing"),
+    legCell("setupBasis", basisMissing ? "missing" : "assumed"),
+  ]);
+}
+
+function accessLegsHtml(f) {
+  const evidence = dedupeEvidence(f);
+  if (f.kind === "access_operability_gap" || f.kind === "access_operability_chain_incomplete") {
+    const namedAbsent = evidenceHas(f, /name a key holder|record the named person/i) ||
+      f.kind === "access_operability_gap";
+    const guidesNoKeys = evidenceHas(f, /does not cover[^.]*keys|no key role|key holding is/i) ||
+      f.kind === "access_operability_gap";
+    return legLedgerHtml([
+      legCell("keyHolder", evidence.length ? "documented" : "missing"),
+      legCell("namedHolder", namedAbsent ? "absent" : "missing"),
+      legCell("guidesHoldKeys", guidesNoKeys ? "absent" : "missing"),
+      legCell("routeVerified", "missing"),
+    ]);
+  }
+  return legLedgerHtml([
+    legCell("onlyStepFree", evidence[2] ? "documented" : "missing"),
+    legCell("deliveriesElsewhere", evidence[3] ? "documented" : "missing"),
+    legCell("promised", evidence[0] ? "documented" : "missing"),
+    legCell("lockedRule", evidence[1] ? "documented" : "missing"),
+  ]);
+}
+
+// B figure: room booking and technician window on one axis; the empty
+// intersection is the conclusion. Amber only — never red (evidence gap).
+function dependencyFigureHtml(f) {
+  const w = f.windows || {};
+  const room = parseWindow(w.roomBooked);
+  const service = parseWindow(w.serviceWindow);
+  const deadline = parseWindow(w.setupDeadline);
+  if (!room || room.kind !== "interval" || !service || service.kind !== "interval" ||
+      !deadline || deadline.kind !== "point") return "";
+  const lo = Math.max(0, Math.min(room.start, service.start) - 30);
+  const hi = Math.min(24 * 60, Math.max(room.end, deadline.at) + 30);
+  const X0 = 174, X1 = 500;
+  const x = (min) => +(X0 + ((min - lo) / (hi - lo)) * (X1 - X0)).toFixed(1);
+  const pid = `hatch-${String(f.findingId || "b").replace(/[^a-z0-9]/gi, "")}`;
+  const rows = [
+    { label: tMap("windows", "roomBooked"), value: w.roomBooked, iv: room },
+    { label: tMap("windows", "serviceWindow"), value: w.serviceWindow, iv: service },
+  ];
+  let svg = `<defs><pattern id="${pid}" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">` +
+    `<rect width="5" height="5" fill="none"/><line x1="0" y1="0" x2="0" y2="5" stroke="${FIG_AMBER}" stroke-width="1"/></pattern></defs>`;
+  rows.forEach((r, i) => {
+    const cy = 24 + i * 36;
+    svg += `<text x="158" y="${cy + 4}" text-anchor="end" font-size="12" letter-spacing="1.2" fill="#57534a" style="${FIG_SANS};text-transform:uppercase">${esc(r.label)}</text>`;
+    svg += `<line x1="${X0}" y1="${cy}" x2="${X1}" y2="${cy}" stroke="#e4ded2"/>`;
+    svg += `<rect x="${x(r.iv.start)}" y="${cy - 4.5}" width="${Math.max(2, x(r.iv.end) - x(r.iv.start))}" height="9" fill="${FIG_BAR}"/>`;
+    svg += `<text x="512" y="${cy + 4}" font-size="12" fill="#57534a" style="${FIG_MONO}">${esc(r.value)}</text>`;
+  });
+  // Deadline row: vertical line + diamond.
+  const dy = 24 + 2 * 36, dx = x(deadline.at);
+  svg += `<text x="158" y="${dy + 4}" text-anchor="end" font-size="12" letter-spacing="1.2" fill="#57534a" style="${FIG_SANS};text-transform:uppercase">${esc(tMap("windows", "setupDeadline"))}</text>`;
+  svg += `<line x1="${X0}" y1="${dy}" x2="${X1}" y2="${dy}" stroke="#e4ded2"/>`;
+  svg += `<line x1="${dx}" y1="12" x2="${dx}" y2="${dy + 10}" stroke="${FIG_INK}" stroke-width="1" stroke-dasharray="3 3"/>`;
+  svg += `<rect x="${dx - 3.5}" y="${dy - 14.5}" width="7" height="7" fill="${FIG_INK}" transform="rotate(45 ${dx} ${dy - 11})"/>`;
+  svg += `<text x="512" y="${dy + 4}" font-size="12" fill="#57534a" style="${FIG_MONO}">${esc(w.setupDeadline)}</text>`;
+  // The empty feasible window: from service end to the deadline the room
+  // is booked and the technician is gone; hatched, unfilled, labelled.
+  const boxX1 = x(Math.min(service.end, deadline.at));
+  const boxX2 = x(deadline.at);
+  const boxY = dy + 24;
+  if (boxX2 > boxX1 + 8) {
+    svg += `<rect x="${boxX1}" y="${boxY}" width="${boxX2 - boxX1}" height="18" fill="url(#${pid})" stroke="${FIG_AMBER}"/>`;
+  }
+  svg += `<text x="${Math.max(X0 + 4, boxX1)}" y="${boxY + 36}" font-size="13" font-weight="600" fill="${FIG_AMBER}" style="${FIG_SANS}">${esc(t("feasibleWindow"))}</text>`;
+  const axisY = boxY + 52;
+  for (let tt = Math.ceil(lo / 60) * 60; tt <= hi; tt += 60) {
+    svg += `<line x1="${x(tt)}" y1="${axisY}" x2="${x(tt)}" y2="${axisY + 5}" stroke="#c9c0ae"/>`;
+    if (tt > lo + 20 && tt < hi - 20) {
+      svg += `<text x="${x(tt)}" y="${axisY + 19}" text-anchor="middle" font-size="11" fill="#6f695d" style="${FIG_MONO}">${fmtMin(tt)}</text>`;
+    }
+  }
+  svg += `<text x="${X0}" y="${axisY + 19}" font-size="11" fill="#6f695d" style="${FIG_MONO}">${fmtMin(lo)}</text>`;
+  svg += `<text x="${X1}" y="${axisY + 19}" text-anchor="end" font-size="11" fill="#6f695d" style="${FIG_MONO}">${fmtMin(hi)}</text>`;
+  const H = axisY + 26;
+  const aria = `${tMap("windows", "roomBooked")} ${w.roomBooked}; ${tMap("windows", "serviceWindow")} ${w.serviceWindow}; ` +
+    `${tMap("windows", "setupDeadline")} ${w.setupDeadline}; ${t("feasibleWindow")}`;
+  return `<div class="sub-block figure-block"><p class="sub-label"><span>${esc(t("timeline"))}</span></p>` +
+    `<div class="figure-wrap"><svg class="figure-svg" viewBox="0 0 640 ${H}" width="100%" role="img" aria-label="${esc(aria)}">${svg}</svg></div>` +
+    dependencyLegsHtml(f) + `</div>`;
+}
+
+// C figure: promise bar vs locked rule bar, facing across the full width.
+// Red bracket only when confirmed; slate when the chain is incomplete.
+function accessFigureHtml(f) {
+  const w = f.windows || {};
+  const promised = w.promised || "open throughout";
+  const rule = w.rule || "locked except during scheduled deliveries";
+  const confirmed = f.type === "confirmed_conflict";
+  const sem = confirmed ? FIG_RED : FIG_SLATE;
+  const pid = `lock-${String(f.findingId || "c").replace(/[^a-z0-9]/gi, "")}`;
+  const X0 = 174, X1 = 500, W = X1 - X0;
+  const gapX = X0 + W * 0.62, gapW = 26;
+  let svg = `<defs><pattern id="${pid}" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">` +
+    `<rect width="5" height="5" fill="none"/><line x1="0" y1="0" x2="0" y2="5" stroke="${FIG_INK}" stroke-width="1"/></pattern></defs>`;
+  // Promised: hollow, unbroken.
+  svg += `<text x="158" y="28" text-anchor="end" font-size="12" letter-spacing="1.2" fill="#57534a" style="${FIG_SANS};text-transform:uppercase">${esc(tMap("windows", "promised"))}</text>`;
+  svg += `<rect x="${X0}" y="17" width="${W}" height="14" fill="none" stroke="${FIG_INK}" stroke-width="1.5"/>`;
+  svg += `<text x="512" y="28" font-size="12" fill="#57534a" style="${FIG_MONO}">${esc(promised)}</text>`;
+  // Rule: hatched (locked), one narrow deliveries gap.
+  svg += `<text x="158" y="64" text-anchor="end" font-size="12" letter-spacing="1.2" fill="#57534a" style="${FIG_SANS};text-transform:uppercase">${esc(tMap("windows", "rule"))}</text>`;
+  svg += `<rect x="${X0}" y="53" width="${gapX - X0}" height="14" fill="url(#${pid})" stroke="${FIG_INK}"/>`;
+  svg += `<rect x="${gapX + gapW}" y="53" width="${X1 - gapX - gapW}" height="14" fill="url(#${pid})" stroke="${FIG_INK}"/>`;
+  svg += `<text x="${gapX + gapW / 2}" y="82" text-anchor="middle" font-size="11" fill="#57534a" style="${FIG_SANS}">${esc(t("deliveriesOnly"))}</text>`;
+  svg += `<text x="512" y="64" font-size="12" fill="#57534a" style="${FIG_MONO}">${esc(rule)}</text>`;
+  // Bracket across the full width: the collision itself.
+  const by = 96;
+  svg += `<path d="M ${X0} ${by} L ${X0} ${by + 7} L ${X1} ${by + 7} L ${X1} ${by}" fill="none" stroke="${sem}" stroke-width="1.5"/>`;
+  svg += `<text x="${(X0 + X1) / 2}" y="${by + 26}" text-anchor="middle" font-size="13" font-weight="600" fill="${sem}" style="${FIG_SANS}">${esc(f.overlap || promised)}</text>`;
+  const aria = `${tMap("windows", "promised")}: ${promised}; ${tMap("windows", "rule")}: ${rule}; ${f.overlap || ""}`;
+  return `<div class="sub-block figure-block"><p class="sub-label"><span>${esc(t("timeline"))}</span></p>` +
+    `<div class="figure-wrap"><svg class="figure-svg" viewBox="0 0 640 132" width="100%" role="img" aria-label="${esc(aria)}">${svg}</svg></div>` +
+    accessLegsHtml(f) + `</div>`;
+}
+
+function figureHtml(f) {
+  if (f.kind === "dependency_evidence_gap") {
+    return dependencyFigureHtml(f) || timelineHtml(f);
+  }
+  if (f.kind === "dependency_chain_incomplete") {
+    return (timelineHtml(f) || "") +
+      `<div class="sub-block figure-block">${dependencyLegsHtml(f)}</div>`;
+  }
+  if (f.kind === "access_promise_conflict" || f.kind === "access_promise_chain_incomplete") {
+    return accessFigureHtml(f);
+  }
+  if (f.kind === "access_operability_gap" || f.kind === "access_operability_chain_incomplete") {
+    return `<div class="sub-block figure-block">${accessLegsHtml(f)}</div>`;
+  }
+  return timelineHtml(f);
+}
+
+function nextStepHtml(f) {
+  const state = f.closureState || "open";
+  let text = null;
+  if (state !== "open" && STRINGS[lang].nextByState[state]) {
+    text = STRINGS[lang].nextByState[state];
+  } else if (f.type === "confirmed_conflict") text = t("nextConfirmed");
+  else if (f.type === "evidence_gap") text = t("nextGap");
+  else if (f.type === "unconfirmed_overlap" || f.type === "unknown") text = t("nextUnknown");
+  else text = t("nextNeedsHuman", (f.missing || [])[0] || "");
+  return `<p class="next-step"><span class="next-label">${esc(t("nextLabel"))}</span>${esc(text)}</p>`;
+}
+
 function timelineHtml(finding) {
   const rows = [];
   for (const [key, value] of Object.entries(finding.windows || {})) {
@@ -246,6 +593,9 @@ function timelineHtml(finding) {
       const px = x(r.parsed.at);
       svg += `<line x1="${px}" y1="${cy - 9}" x2="${px}" y2="${cy + 9}" stroke="#1c1b18" stroke-width="2"/>`;
       svg += `<rect x="${px - 3.5}" y="${cy - 14.5}" width="7" height="7" fill="#1c1b18" transform="rotate(45 ${px} ${cy - 11})"/>`;
+      if (r.label === tMap("windows", "public")) {
+        svg += `<text x="${px}" y="${cy - 20}" text-anchor="middle" font-size="11" fill="#57534a" style="${mono}">doors ${fmtMin(r.parsed.at)}</text>`;
+      }
     } else {
       const bx = x(r.parsed.start), bw = Math.max(2, +(x(r.parsed.end) - bx).toFixed(1));
       svg += `<rect x="${bx}" y="${cy - 3.5}" width="${bw}" height="7" fill="#857a63"/>`;
@@ -266,7 +616,7 @@ function timelineHtml(finding) {
     const mid = Math.min(X1 - 40, Math.max(X0 + 40, (ox1 + ox2) / 2));
     svg += `<text x="158" y="${by + 14}" text-anchor="end" font-size="12" letter-spacing="1.2" fill="#57534a" style="${sans};text-transform:uppercase">${esc(t("overlap"))}</text>`;
     svg += `<path d="M ${ox1} ${by} L ${ox1} ${by + 7} L ${ox2} ${by + 7} L ${ox2} ${by}" fill="none" stroke="${sem}" stroke-width="1"/>`;
-    svg += `<text x="${mid}" y="${by + 26}" text-anchor="middle" font-size="12" fill="${sem}" style="${mono}">${esc(finding.overlap)}</text>`;
+    svg += `<text x="${mid}" y="${by + 26}" text-anchor="middle" font-size="13" font-weight="600" fill="${sem}" style="${mono}">${esc(finding.overlap)}</text>`;
   }
   // Axis: ticks every 30 minutes; labels at both ends and on the hour.
   for (let tt = Math.ceil(lo / 30) * 30; tt <= hi; tt += 30) {
@@ -298,28 +648,28 @@ function groupOf(finding) {
 function findingHtml(f) {
   const group = groupOf(f);
   const state = f.closureState || "open";
-  const evidence = (f.evidence || []).map((e) =>
-    `<blockquote><div class="quote">“${esc(String(e.quote || "").replace(/\s+/g, " ").trim())}”</div>` +
-    `<div class="source">${esc(e.docTitle || t("unknownDocument"))}${e.docVersion ? ` · ${esc(e.docVersion)}` : ""}</div></blockquote>`
-  ).join("");
   const missing = (f.missing || []).length
     ? `<div class="missing"><span class="label">${esc(t("missing"))}</span><ul>` +
       f.missing.map((m) => `<li>${esc(m)}</li>`).join("") + `</ul></div>` : "";
   const issue = f.remediationIssueKey
     ? `<span class="issue-key">${esc(t("remediation", f.remediationIssueKey))}</span>` : "";
+  const downgrade = f.type === "unconfirmed_overlap" && f.downgradeReason
+    ? `<p class="downgrade-note">${esc(t("reasonUnknownGate"))}</p>` : "";
   return `<article class="finding ${group}">
     <div class="finding-no">${esc(f.findingId)}</div>
     <div class="finding-body">
-      <h3 class="entity">${esc(f.entity)}</h3>
+      <h3 class="entity">${esc(f.entity)}${f.overlap ? ` <span class="entity-overlap ${group}">${esc(f.overlap)}</span>` : ""}</h3>
       <div class="finding-meta">
         <span class="type ${esc(f.type)}">${esc(tMap("types", f.type))}</span>
         <span class="state-${esc(state)}">${esc(tMap("states", state))}</span>
         ${issue}
       </div>
       ${f.detail ? `<p class="detail">${esc(f.detail)}</p>` : ""}
-      ${timelineHtml(f)}
+      ${downgrade}
+      ${figureHtml(f)}
       ${missing}
-      ${evidence ? `<div class="evidence sub-block"><p class="sub-label"><span>${esc(t("evidence"))}</span></p>${evidence}</div>` : ""}
+      ${nextStepHtml(f)}
+      ${evidenceHtml(f)}
     </div>
   </article>`;
 }
@@ -344,22 +694,63 @@ function coverageFacts(run) {
   return { line, reasons };
 }
 
+
+// Denominator ticks: one block per attempted document — solid = read
+// with claims, hollow = read with none, amber hatch = failed read.
+// Unknown share is a footnote bar with the 20% gate tick, never a score.
+function coverageTicksHtml(run) {
+  const cov = run.coverage || {};
+  const docs = cov.documents || [];
+  const failed = cov.failedDocuments ?? (run.failures || []).length;
+  const attempted = cov.totalDocumentsAttempted ?? (docs.length + failed);
+  if (!attempted) return "";
+  let blocks = "";
+  if (docs.length) {
+    blocks = docs.map((d) =>
+      `<span class="tick ${d.claims > 0 ? "tick-read" : "tick-empty"}" title="${esc(d.title || d.docId || "")}"></span>`).join("");
+  } else {
+    const ingested = cov.ingestedDocuments ?? Math.max(0, attempted - failed);
+    blocks = Array.from({ length: ingested }, () => `<span class="tick tick-read"></span>`).join("");
+  }
+  blocks += Array.from({ length: failed }, () => `<span class="tick tick-failed"></span>`).join("");
+  const share = Math.max(0, Math.min(1, cov.unknownShare || 0));
+  const pct = Math.round(share * 100);
+  const gate = cov.unknownGateFired ? " gate-fired" : "";
+  return `<div class="coverage-ticks${gate}" role="img" aria-label="${esc(t("coverageTicks", cov.ingestedDocuments ?? docs.length, attempted))}">` +
+    `<span class="tick-row">${blocks}</span>` +
+    `<span class="tick-caption">${esc(t("coverageTicks", cov.ingestedDocuments ?? docs.length, attempted))}` +
+    ` · ${cov.totalClaims ?? 0} claims · ${pct}% unknown</span>` +
+    `<span class="unknown-bar" title="${esc(t("unknownGateTick"))}"><span class="unknown-fill" style="width:${Math.round(share * 100)}%"></span><span class="unknown-gate"></span></span></div>`;
+}
+
+function incompleteWhat(run) {
+  const cov = run.coverage || {};
+  const names = [
+    ...(run.failures || []).map((x) => x.detail || `${x.kind} ${x.ref}`),
+    ...(cov.documentsWithNoClaims || []).map((d) => d.title || d.docId),
+  ].filter(Boolean);
+  return names.length ? names.join("; ") : "";
+}
+
 function coverageLede(run) {
   if (!run.coverageStatus) {
     return `<section class="lede"><p class="section-label"><span>${esc(t("coverage"))}</span></p>` +
       `<p class="lede-status"><span class="dot pending"></span>${esc(t("ledePending"))}</p>` +
-      `<p class="lede-line">${esc(t("ledePendingLine"))}</p></section>`;
+      `<p class="lede-line">${esc(t("ledePendingLine"))}</p>` +
+      `<p class="next-step"><span class="next-label">${esc(t("nextLabel"))}</span>${esc(t("nextPending"))} ` +
+      `<button class="text-action" data-action="refresh">${esc(t("refresh"))}</button></p></section>`;
   }
   const { line, reasons } = coverageFacts(run);
   if (run.coverageStatus === "complete") {
     return `<section class="lede"><p class="section-label"><span>${esc(t("coverage"))}</span></p>` +
       `<p class="lede-status"><span class="dot complete"></span>${esc(t("ledeComplete"))}</p>` +
-      `<p class="lede-line">${esc(line)}</p></section>`;
+      `<p class="lede-line">${esc(line)}</p>${coverageTicksHtml(run)}</section>`;
   }
   return `<section class="lede"><p class="section-label"><span>${esc(t("coverage"))}</span></p>` +
     `<p class="lede-status"><span class="dot incomplete"></span>${esc(t("ledeIncomplete"))}</p>` +
-    `<p class="lede-line">${esc(line)}</p>` +
+    `<p class="lede-line">${esc(line)}</p>${coverageTicksHtml(run)}` +
     (reasons.length ? `<ul class="lede-reasons">${reasons.map((r) => `<li>${esc(r)}</li>`).join("")}</ul>` : "") +
+    `<p class="next-step"><span class="next-label">${esc(t("nextLabel"))}</span>${esc(t("nextIncomplete", incompleteWhat(run)))}</p>` +
     `</section>`;
 }
 
@@ -369,18 +760,20 @@ function railCoverage(run) {
     return `<div class="rail-coverage"><p class="rail-head"><span>${esc(t("coverage"))}</span></p>` +
       `<div class="cov-status"><span class="dot pending"></span>${esc(t("notCheckedYet"))}</div></div>`;
   }
-  const { line } = coverageFacts(run);
+  const cov = run.coverage || {};
   const complete = run.coverageStatus === "complete";
+  const frac = t("coverageTicks", cov.ingestedDocuments ?? (cov.documents || []).length,
+    cov.totalDocumentsAttempted ?? (cov.documents || []).length);
   return `<div class="rail-coverage"><p class="rail-head"><span>${esc(t("coverage"))}</span></p>` +
-    `<div class="cov-status"><span class="dot ${complete ? "complete" : "incomplete"}"></span>${esc(complete ? t("complete") : t("incomplete"))}</div>` +
-    `<div class="cov-line">${esc(line)}</div></div>`;
+    `<div class="cov-status"><span class="dot ${complete ? "complete" : "incomplete"}"></span>${esc(frac)}</div></div>`;
 }
 
 function runHtml(run) {
   let body = coverageLede(run);
   if (!run.findings.length && run.coverageStatus) {
     body += run.coverageStatus === "complete"
-      ? `<p class="no-findings">${esc(t("noFindingsComplete"))}</p>`
+      ? `<p class="no-findings">${esc(t("noFindingsComplete"))}</p>` +
+        `<p class="next-step"><span class="next-label">${esc(t("nextLabel"))}</span>${esc(t("nextNoFindings"))}</p>`
       : `<p class="no-findings">${esc(t("noFindingsIncomplete"))}</p>`;
   }
   let sectionNo = 0;
@@ -407,7 +800,9 @@ function emptyStateHtml() {
     `<ol class="steps">` +
     t("emptySteps").map((s, i) =>
       `<li><span class="step-no">${i + 1}.</span><span>${s}</span></li>`).join("") +
-    `</ol><p class="empty-product-note">${esc(t("emptyProductNote"))}</p>` +
+    `</ol><p class="next-step"><span class="next-label">${esc(t("nextLabel"))}</span>${esc(t("nextEmpty"))}</p>` +
+    `<p class="empty-path">${esc(t("nextEmptyPath"))}</p>` +
+    `<p class="empty-product-note">${esc(t("emptyProductNote"))}</p>` +
     `<p class="empty-note">${esc(t("emptyNote"))}</p>`;
 }
 
@@ -449,13 +844,18 @@ function render() {
   const main = loadError
     ? `<div class="main"><div class="error-box"><p class="section-label"><span>${esc(t("emptyLabel"))}</span></p>` +
       `<p class="lede-status">${esc(t("errorTitle"))}</p>` +
-      `<p>${esc(loadError)}</p></div></div>`
+      `<p>${esc(loadError)}</p>` +
+      `<p class="next-step"><span class="next-label">${esc(t("nextLabel"))}</span>` +
+      `<button class="text-action" data-action="refresh">${esc(t("retry"))}</button></p></div></div>`
     : `<div class="main">` +
       (selected ? runHtml(selected) : emptyStateHtml()) +
       `<p class="footer-note">${esc(t("footer"))}</p></div>`;
   app.innerHTML = `<div class="shell">${railHtml(runs, selected)}${main}</div>`;
   app.querySelectorAll(".run-entry").forEach((entry) => {
     entry.addEventListener("click", () => { selectedRunId = entry.dataset.run; render(); });
+  });
+  app.querySelectorAll("[data-action='refresh']").forEach((btn) => {
+    btn.addEventListener("click", () => loadDashboard());
   });
   app.querySelectorAll(".lang-toggle button").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -466,9 +866,21 @@ function render() {
   });
 }
 
-invoke("getDashboard")
-  .then((data) => { dashboard = data; render(); })
-  .catch((err) => {
-    loadError = err && err.message ? err.message : String(err);
-    render();
-  });
+const polledPending = new Set();
+function loadDashboard() {
+  return invoke("getDashboard")
+    .then((data) => {
+      dashboard = data; loadError = null; render();
+      const runs = (data && data.runs) || [];
+      const pending = runs.find((r) => !r.coverageStatus);
+      if (pending && !polledPending.has(pending.runId)) {
+        polledPending.add(pending.runId);
+        setTimeout(loadDashboard, 15000);
+      }
+    })
+    .catch((err) => {
+      loadError = err && err.message ? err.message : String(err);
+      render();
+    });
+}
+loadDashboard();
