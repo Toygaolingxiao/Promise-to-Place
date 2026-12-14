@@ -128,28 +128,81 @@ function datesCompatible(a, b) {
 // Times may be written 13:00, 1:00 PM or 1pm. Meridiem forms are converted
 // here, from the quote text; a bare 1:00 remains 01:00 and is never guessed
 // into the afternoon.
-const TIME_RE = /\b(1[0-2]|0?[1-9])(?::([0-5]\d))?\s*([ap])\.?m\.?\b|\b([01]?\d|2[0-3]):([0-5]\d)\b/gi;
+// Real documents write 7.30pm, 10.00am, 12 noon, 6-9:00 pm, and Japanese
+// manuals use fullwidth colons (10：00) and wave ranges (9:00～20:00).
+// Parsing normalizes a copy; the quote itself stays verbatim.
+const TIME_RE = /\b(1[0-2]|0?[1-9])(?:[:.]([0-5]\d))?\s*([ap])\.?m\.?\b|\b([01]?\d|2[0-3]):([0-5]\d)\b|\b(12)\s*(noon|midnight)\b|\b(noon|midnight)\b/gi;
 
 function findTimes(quote) {
+  const q = String(quote || "").replace(/：/g, ":").replace(/～/g, "~");
   const out = [];
-  for (const m of String(quote || "").matchAll(TIME_RE)) {
+  for (const m of q.matchAll(TIME_RE)) {
     let minutes;
     if (m[3]) {
       let hour = Number(m[1]) % 12;
       if (m[3].toLowerCase() === "p") hour += 12;
       minutes = hour * 60 + Number(m[2] || 0);
-    } else {
+    } else if (m[4] != null) {
       minutes = Number(m[4]) * 60 + Number(m[5]);
+    } else {
+      const word = (m[7] || m[8] || "").toLowerCase();
+      minutes = word === "noon" ? 720 : 0;
     }
-    if (!out.some((t) => t.minutes === minutes)) out.push({ minutes, text: m[0] });
+    if (!out.some((t) => t.minutes === minutes)) out.push({ minutes, text: m[0], index: m.index });
+  }
+  // Bare-hour range start inherits the end's meridiem: "6-9:00 pm" is
+  // 18:00-21:00, "11-1pm" is 11:00-13:00. Only when the bare hour sits
+  // immediately before a range dash into a meridiem time.
+  const bare = q.match(/\b(1[0-2]|0?[1-9])\s*[-–—~]\s*(?:1[0-2]|0?[1-9])(?:[:.][0-5]\d)?\s*([ap])\.?m\.?\b/i);
+  if (bare && out.length) {
+    let hour = Number(bare[1]) % 12;
+    if (bare[2].toLowerCase() === "p") hour += 12;
+    let start = hour * 60;
+    const end = out[0].minutes;
+    if (start >= end && start >= 720) start -= 720; // 11-1pm: start is am
+    if (start < end && !out.some((t) => t.minutes === start)) {
+      out.unshift({ minutes: start, text: bare[1], index: bare.index });
+    }
   }
   return out;
+}
+
+// Weekday scope of a quote: "Monday to Friday", "weekdays", "Saturday",
+// 平日/土日. A window stated for weekdays says nothing about Saturday;
+// the checker must not confirm across a weekday mismatch.
+const WEEKDAY_NAMES = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
+function parseWeekdays(quote) {
+  const q = String(quote || "").toLowerCase();
+  const days = new Set();
+  const range = q.match(/\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\s*(?:to|through|[-–—])\s*(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/);
+  if (range) {
+    let i = WEEKDAY_NAMES.indexOf(range[1]);
+    const end = WEEKDAY_NAMES.indexOf(range[2]);
+    for (let n = 0; n < 7; n++) { days.add(i); if (i === end) break; i = (i + 1) % 7; }
+  }
+  WEEKDAY_NAMES.forEach((name, i) => { if (new RegExp(`\\b${name}s?\\b`).test(q)) days.add(i); });
+  if (/\bweekdays?\b/.test(q) || q.includes("平日")) [0, 1, 2, 3, 4].forEach((d) => days.add(d));
+  if (/\bweekends?\b/.test(q) || q.includes("土日")) [5, 6].forEach((d) => days.add(d));
+  if (q.includes("毎日")) [0, 1, 2, 3, 4, 5, 6].forEach((d) => days.add(d));
+  return days.size && days.size < 7 ? [...days].sort((a, b) => a - b) : null;
+}
+function weekdayRelation(a, b) {
+  const wa = a && a.weekdays, wb = b && b.weekdays;
+  if (!wa && !wb) return "same";
+  if (!wa || !wb) return "partial"; // one side scoped, other silent
+  const inter = wa.filter((d) => wb.includes(d));
+  if (!inter.length) return "disjoint";
+  return inter.length === wa.length && inter.length === wb.length ? "same" : "partial";
 }
 
 function parseTimes(quote) {
   const hits = findTimes(quote);
   const date = parseDate(quote);
-  const dateFields = date ? { dateKey: date.dateKey, dateText: date.dateText } : {};
+  const weekdays = parseWeekdays(quote);
+  const dateFields = {
+    ...(date ? { dateKey: date.dateKey, dateText: date.dateText } : {}),
+    ...(weekdays ? { weekdays } : {}),
+  };
   if (hits.length === 0) return { kind: "none", ...dateFields };
   if (hits.length === 1) return { kind: "point", at: hits[0].minutes, atText: hits[0].text, ...dateFields };
   // Interval: first two distinct times, in textual order. An end earlier
@@ -171,7 +224,8 @@ function parseTimes(quote) {
 const AUDIENCE_LEXICON = [
   { re: /restricted to [^.]*\b(?:staff|personnel|crew)\b|\b(?:staff|employees|crew|authorized personnel|authorised personnel)[- ]only\b|\bproduction[- ]staff[- ]only\b/i, value: "staff_only" },
   { re: /closed to (?:the )?(?:public|attendees|guests|visitors)|not open to (?:the )?(?:public|attendees|guests|visitors)|no (?:public )?(?:access|admission)\b/i, value: "not_public" },
-  { re: /opens? to (?:the )?(?:public|attendees|guests|visitors|ticket holders)|doors open|public admission|(?:admission|entry) (?:begins|starts)|(?:attendees|visitors|guests) may enter/i, value: "public" },
+  { re: /opens? to (?:the )?(?:public|attendees|guests|visitors|ticket holders)|doors open|door opening|gates open|public admission|(?:admission|entry) (?:begins|starts)|(?:attendees|visitors|guests) may enter|開場|開演|一般入場/i, value: "public" },
+  { re: /関係者以外[^。]*立入禁止|立入禁止|staff[- ]only|production crew only/i, value: "staff_only" },
 ];
 function parseAudience(quote) {
   for (const rule of AUDIENCE_LEXICON) {
@@ -343,7 +397,7 @@ function firstTimeAfter(quote, pattern) {
 function parseClaimSemantics(type, quote) {
   const q = String(quote || "");
   const times = parseTimes(q);
-  const TIME = String.raw`(?:(?:1[0-2]|0?[1-9])(?::[0-5]\d)?\s*[ap]\.?m\.?|(?:[01]?\d|2[0-3]):[0-5]\d)`;
+  const TIME = String.raw`(?:(?:1[0-2]|0?[1-9])(?:[:.][0-5]\d)?\s*[ap]\.?m\.?|(?:[01]?\d|2[0-3])[:：][0-5]\d|12\s*(?:noon|midnight))`;
   // "setup must finish by T" / "installation complete no later than T" are
   // the same leg as "set up before T"; a bare "finish by T" with no setup
   // context is not.
@@ -375,7 +429,7 @@ function parseClaimSemantics(type, quote) {
     booked: /\bbooked\b|\breserved\b|\boccupied\b|\bin use\b|\bunavailable\b|\bnot available\b|\bhired (?:out|by)\b|closed for (?:a )?private/i.test(q) && !negatedBooking,
     available:
       !/\bnot available\b|\bunavailable\b/i.test(q) &&
-      /\bavailable\b|\bfree\b|\bvacant\b|\bopen for (?:booking|hire)\b/i.test(q),
+      /\bavailable\b|\bfree\b|\bvacant\b|\bopen for (?:booking|hire)\b|\b(?:hiring|opening|operating) (?:times|hours)\b/i.test(q),
     scheduledStart:
       (/\bscheduled to start\b|\b(?:starts?|begins?|opens?|moves?)\b[^.]{0,80}\b(?:in|at)\b|\bdoors open\b|\b(?:admission|entry) (?:begins|starts)\b/i.test(q)) && times.kind !== "none",
     setupRequired: /\bset up\b|\bsetup\b|\binstalled\b|\binstallation\b|\btested\b/i.test(q),
@@ -395,6 +449,12 @@ function parseClaimSemantics(type, quote) {
     namedPersonMissing: /record the named person|name a key holder|named person[^.]*not (?:yet )?recorded|no named (?:key )?holder|named holder[^.]*not (?:yet )?(?:named|confirmed|recorded)|holder[^.]*still to be (?:named|confirmed)|key holder[^.]*to be (?:named|confirmed)/i.test(q),
     noKeyRole: /does not cover[^.]*keys?\b|\bno key role\b|key holding is a [^.]*responsibility|\bhold no keys?\b|\b(?:volunteers?|guides?|stewards?)\b[^.]*\b(?:no keys?|do not hold|does not hold|not key holders?)\b/i.test(q),
     verificationOutstanding: /not yet done|still outstanding|verification (?:is )?(?:still )?outstanding|not yet (?:verified|checked|confirmed)|still to be (?:verified|checked|confirmed)|awaiting (?:verification|inspection)|confirm[^.]*usable end to end/i.test(q),
+    cannotClose: /封鎖することができません|封鎖できません|cannot be closed|must not be closed/i.test(q),
+    stepFreeAccess: /step[- ]free (?:access|entrance|route|entry)|バリアフリー|車椅子[^。]*(?:入場|利用|対応)/i.test(q),
+    lockedStatement: /\b(?:will be|are|is|remains?|kept|stays?) locked\b|\blocked (?:24\/7|at all times|throughout|outside)\b|doors? (?:will )?(?:be )?locked/i.test(q),
+    unlockedWindow: /\bunlocked\b[^.]*\d|\d[^.]*\bunlocked\b|解錠|鍵開け/i.test(q),
+    openHours: /\b(?:office|box office|campus|building|venue|hall|centre|center|library|reception)\b[^.]*\bopen\b|\bopen\b[^.]*\b(?:monday|weekday|\d)/i.test(q) && times.kind === "interval",
+    hiringHours: /\b(?:hiring|hire|booking|opening|operating) (?:times|hours)\b/i.test(q) && times.kind === "interval",
     leadTimeMinutes: parseDurationMinutes(q),
   };
 }
@@ -450,6 +510,7 @@ function overlapOf(a, b) {
   // a: point or interval; b: interval. Returns [start,end] minutes or null.
   // Claims dated to different days never overlap.
   if (!datesCompatible(a, b)) return null;
+  if (weekdayRelation(a, b) === "disjoint") return null;
   if (b.kind !== "interval") return null;
   if (a.kind === "point") {
     return a.at >= b.start && a.at < b.end ? [a.at, b.end] : null;
@@ -481,7 +542,7 @@ const UNKNOWN_THRESHOLD = 0.2;
 
 function isUnknownClaim(c) {
   if (c.type === "unknown") return true;
-  if ((c.type === "public_promise" || c.type === "time_use") && c.times && c.times.kind === "none" && (!c.audience || c.audience === "unstated") && !(c.semantics && c.semantics.openThroughout)) return true;
+  if ((c.type === "public_promise" || c.type === "time_use") && c.times && c.times.kind === "none" && (!c.audience || c.audience === "unstated") && !(c.semantics && (c.semantics.openThroughout || c.semantics.stepFreeAccess || c.semantics.cannotClose))) return true;
   if (c.type === "access_rule" && (!c.rule || !c.rule.polarity)) return true;
   const s = c.semantics || {};
   if (c.type === "availability" && (!c.times || c.times.kind !== "interval" || (!s.booked && !s.available))) return true;
@@ -529,6 +590,7 @@ function overlapText(ov, a, b) {
 function pointOrIntervalOverlap(a, b) {
   if (!a || !b || b.kind !== "interval") return null;
   if (!datesCompatible(a, b)) return null;
+  if (weekdayRelation(a, b) === "disjoint") return null;
   if (a.kind === "point") return a.at >= b.start && a.at < b.end ? [a.at, b.end] : null;
   if (a.kind === "interval") {
     const start = Math.max(a.start, b.start);
@@ -580,7 +642,7 @@ function checkAudienceOverlaps(usable) {
           staffOnly: intervalText(staff.times),
         },
       };
-      if (ruleEntry) {
+      if (ruleEntry && weekdayRelation(pub.times, staff.times) === "same") {
         const match = combineEntityMatches([pairMatch, ruleEntry.match]);
         findings.push(capFindingForEntityMatch({
           ...base,
@@ -676,9 +738,10 @@ function checkBookedSpaceConflicts(usable) {
         );
       });
       const match = combineEntityMatches([location.match, bookingMatch]);
+      const weekdayScoped = weekdayRelation(use.times, booking.times) !== "same";
       findings.push(capFindingForEntityMatch({
         kind: "booked_space_conflict",
-        type: "confirmed_conflict",
+        type: weekdayScoped ? "needs_human_judgement" : "confirmed_conflict",
         entity: booking.entity,
         overlap: overlapText(ov, use.times, booking.times),
         evidence: uniqueIds([use.claimId, booking.claimId, move && move.claimId]),
@@ -1612,12 +1675,12 @@ function segmentDocument(src) {
     let start = 0;
     for (let i = 0; i < slice.length; i++) {
       const ch = slice[i];
-      if (!".!?".includes(ch)) continue;
+      if (!".!?。".includes(ch)) continue;
       const before = slice.slice(Math.max(0, i - 12), i);
       if (/\b(?:Mr|Mrs|Ms|Dr|Co|e\.g|i\.e)$/.test(before)) continue;
       if (/\d$/.test(before) && /^\d/.test(slice.slice(i + 1))) continue;
       const rest = slice.slice(i + 1);
-      if (rest && !/^\s+["'“”‘’(\[]?[A-Z0-9]/.test(rest) && !/^\s*$/.test(rest)) continue;
+      if (ch !== "。" && rest && !/^\s+["'“”‘’(\[]?[A-Z0-9]/.test(rest) && !/^\s*$/.test(rest)) continue;
       const sentence = slice.slice(start, i + 1).trim();
       if (sentence) out.push(sentence);
       start = i + 1;
@@ -1640,6 +1703,16 @@ function segmentDocument(src) {
     const trimmed = line.trim();
     if (!trimmed) { flushProse(); continue; }
     if (/^#{1,4}\s/.test(trimmed)) { flushProse(); continue; }
+    if (
+      (/^(?:[01]?\d|2[0-3])[:：][0-5]\d\s+[A-Z]/.test(trimmed) && trimmed.length <= 110 && !/\.\s/.test(trimmed)) ||
+      ((trimmed.includes("\t") || /\s{2,}/.test(trimmed)) &&
+        trimmed.length <= 140 && !/\.\s+[A-Z]/.test(trimmed) &&
+        /(?:[01]?\d|2[0-3])[:：][0-5]\d|\b(?:1[0-2]|0?[1-9])(?:[:.][0-5]\d)?\s*[ap]\.m\.?\b/i.test(trimmed))
+    ) {
+      flushProse();
+      segments.push({ quote: trimmed, table: true });
+      continue;
+    }
     if (/^\|/.test(trimmed)) {
       flushProse();
       if (!/^[\s|:-]+$/.test(trimmed)) segments.push({ quote: trimmed, table: true });
@@ -1675,7 +1748,7 @@ function scanLegCandidates(text) {
       .replace(/^(?:the|a|an|their|its|this|that)\s+/i, "")
       .replace(/^(?:so|and|but|then)\s+/i, "")
       .trim();
-    if (!s || s.length > 60) return null;
+    if (!s || s.length > 60 || s.includes("。")) return null;
     if (s.split(/\s+/).length > 7) return null;
     if (/\d{1,2}:\d{2}/.test(s) || /[,;:]/.test(s)) return null;
     if (/^(?:it|they|he|she|we|there|this|that|outside|call-out)$/i.test(s)) return null;
@@ -1737,9 +1810,10 @@ function scanLegCandidates(text) {
     return cap ? cleanEntity(stripActivitySuffix(cap[1])) : null;
   };
   const tableEntity = (quote) => {
-    const cells = quote.split("|").map((c) => c.trim()).filter(Boolean);
+    const cells = quote.split(/\||\t|\s{2,}|,/).map((c) => c.trim()).filter(Boolean);
     for (const cell of cells) {
-      if (/^\d{1,2}:\d{2}/.test(cell)) continue;
+      if (/^(?:[01]?\d|2[0-3])[:：][0-5]\d/.test(cell)) continue;
+      if (/^(?:1[0-2]|0?[1-9])(?:[:.][0-5]\d)?\s*[ap]\.m\.?$/i.test(cell)) continue;
       if (/^\d+\s*(?:seats?|people|capacity)?$/i.test(cell)) continue;
       const beforeColon = cell.includes(":") ? cell.split(":")[0] : cell;
       const cleaned = cleanEntity(beforeColon);
@@ -1788,6 +1862,7 @@ function scanLegCandidates(text) {
       return null;
     };
     let emittedSetup = false;
+    let emittedService = false;
     let emittedMove = false;
     let emittedDoors = false;
 
@@ -1806,7 +1881,7 @@ function scanLegCandidates(text) {
       register(entity);
       lastServiceEntity = entity;
       if (/contracted hours/i.test(analysis)) lastContractedEntity = entity;
-      emit({ type: "service_window", entity, serviceEntity: entity, quote });
+      emittedService = emit({ type: "service_window", entity, serviceEntity: entity, quote });
     }
 
     if (sem.noOutsideCoverage) {
@@ -1985,12 +2060,156 @@ function scanLegCandidates(text) {
       emit({ type: "dependency", entity, quote });
     }
 
+    // --- real-document legs (unseen corpus 2026-12-15) ------------------
+    // Service / office / technician hours stated as a plain interval with
+    // weekday scope: "technicians work Monday to Friday: 08:45 - 16:45",
+    // "Administration Office is open Monday to Friday, from 9:00am-5:00pm".
+    if (
+      times.kind === "interval" && !sem.documentedArrangement && !emittedService &&
+      (sem.openHours || sem.hiringHours ||
+        /\b(?:technicians?|engineers?|staff|team|office|box office|reception|security|service)\b[^.]*\b(?:work|hours|open|present|on duty)\b/i.test(analysis) ||
+        /\b(?:working|business|service|office|opening|campus|security|reception) hours\b/i.test(analysis))
+    ) {
+      const office = analysis.match(/(?:the\s+)?([A-Z][\w'’-]*(?:\s+[A-Z][\w'’-]*)*\s+(?:Office|office))\b/);
+      const entity =
+        entityOr(office && office[1], subject, mentioned(analysis)) ||
+        (/technician/i.test(analysis) ? "technician service" : "service hours");
+      register(entity);
+      lastServiceEntity = entity;
+      emit({ type: "service_window", entity, serviceEntity: entity, quote });
+    }
+
+    // Hiring / opening hours as availability of the space itself.
+    if (times.kind === "interval" && sem.hiringHours) {
+      const entity =
+        (subject && /hall|venue|room|centre|center/i.test(subject) ? entityOr(subject) : null) ||
+        mentioned(analysis) || "venue";
+      register(entity);
+      emit({ type: "availability", entity, quote });
+    }
+
+    // Locked statements however phrased: "rooms not hired will be locked",
+    // "spaces are locked 24/7", "front doors will be locked".
+    if (sem.lockedStatement && !sem.lockedByDefault) {
+      const lockedSubject = analysis.match(
+        /(?:^|[,;]\s*)(?:the\s+)?(.+?)\s+(?:will be|are|is|remains?|stays?) locked\b/i
+      );
+      const entity =
+        entityOr(lockedSubject && cleanEntity(lockedSubject[1].split(/[,;]/).pop()), subject, mentioned(analysis), lastAccessEntity) ||
+        "doors";
+      register(entity);
+      lastAccessEntity = entity;
+      emit({ type: "access_rule", entity, quote });
+    }
+    if (sem.unlockedWindow && times.kind === "interval") {
+      const entity = entityOr(subject, mentioned(analysis), lastAccessEntity) || "doors";
+      register(entity);
+      lastAccessEntity = entity;
+      emit({ type: "access_rule", entity, quote });
+    }
+
+    // Step-free promise without a clock time is still a checkable promise.
+    if (sem.stepFreeAccess && !sem.onlyAccess) {
+      const entity = entityOr(subject, mentioned(analysis), lastAccessEntity) || "step-free access";
+      register(entity);
+      lastAccessEntity = entity;
+      emit({ type: "public_promise", entity, quote });
+    }
+
+    // Door opening point: "door opening times ... usually around 7.30pm".
+    if (
+      times.kind === "point" &&
+      /door opening|doors? (?:open|opening)|gates? open/i.test(analysis) &&
+      !emittedDoors
+    ) {
+      const entity =
+        (subject && !/opening times|door opening/i.test(subject) ? entityOr(subject) : null) ||
+        mentioned(analysis) || "doors";
+      register(entity);
+      emittedDoors = emit({ type: "public_promise", entity, quote });
+    }
+
+    // Run-sheet row: time-led table row is one scheduled use. The entity
+    // is the location phrase when present, else the activity phrase.
+    if (
+      segment.table && !quote.startsWith("|") && quote.length <= 110 &&
+      !/\.\s/.test(quote) && times.kind !== "none" && !emittedDoors &&
+      !/施錠|立入禁止|開場|開演/.test(analysis)
+    ) {
+      const rowText = analysis.replace(/^(?:[01]?\d|2[0-3])[:：][0-5]\d\s*/, "");
+      const location = rowText.match(
+        /\b((?:[A-Z][\w'’-]*\s+){0,2}(?:gate|stage|tent|area|exits?|entrance|hall|room|site|points?|dock|foyer|lobby))\b/i
+      );
+      const activity = cleanEntity(rowText.split(/\s{2,}|\t|,/)[0].split(/\s+/).slice(0, 4).join(" "));
+      const entity = entityOr(location && location[1], activity, subject) || "scheduled use";
+      register(entity);
+      if (audience === "public" || /gates? open|doors open|open to public/i.test(analysis)) {
+        emittedDoors = emit({ type: "public_promise", entity, quote });
+      } else {
+        emit({ type: "time_use", entity, quote });
+      }
+    }
+
+    // Japanese legs: same quote gate, entity from the noun phrase before
+    // は/が/の. 開場/開演 public promise; 施錠/立入禁止 access rule;
+    // 利用時間/基本時間/営業時間/サービス時間 window; 搬入・搬出 dependency.
+    if (/[\u3040-\u30ff\u4e00-\u9fff]/.test(analysis)) {
+      const jaSubject = (() => {
+        const m = analysis.match(/^(.{2,24}?)(?:は|が|の(?:時間|間))/);
+        if (!m) return null;
+        const cleaned = m[1].replace(/^(?:原則|基本|本番|ご利用)/, "").trim();
+        return cleaned.length >= 2 ? cleaned : null;
+      })();
+      const jaEntity = (...fallbacks) => {
+        for (const f of fallbacks) if (f) { register(f); return f; }
+        return null;
+      };
+      if (/開場|開演|一般入場/.test(analysis) && times.kind !== "none") {
+        const entity = jaEntity(jaSubject, lastAccessEntity) || "開場";
+        lastAccessEntity = entity;
+        emit({ type: "public_promise", entity, quote });
+      }
+      if (/施錠|立入禁止|関係者以外/.test(analysis)) {
+        const entrance = analysis.match(/([\u3040-\u30ff\u4e00-\u9fffA-Za-z]{2,16}(?:エントランス|入口|玄関|扉|ドア|ホール|会場))/);
+        const entity = jaEntity(entrance && entrance[1], jaSubject, lastAccessEntity) || "入口";
+        lastAccessEntity = entity;
+        emit({ type: "access_rule", entity, quote });
+      }
+      if (/搬入|搬出/.test(analysis) && times.kind === "interval") {
+        const entity = jaEntity(/車両/.test(analysis) ? "車両搬入" : null, jaSubject) || "搬入";
+        emit({ type: "dependency", entity, serviceEntity: entity, quote });
+      }
+      if (
+        times.kind === "interval" &&
+        /(?:利用時間|基本時間|営業時間|サービス時間|開館時間|受付時間|音を出せる時間|使用時間)/.test(analysis)
+      ) {
+        const label = analysis.match(/(利用時間|基本時間|営業時間|サービス時間|開館時間|受付時間|音を出せる時間|使用時間)/);
+        const entity = jaEntity(
+          /音を出せる/.test(analysis) ? "音響" : null,
+          jaSubject && !/時間$/.test(jaSubject) ? jaSubject : null,
+          label && label[1]
+        ) || "利用時間";
+        lastServiceEntity = entity;
+        emit({ type: "service_window", entity, serviceEntity: entity, quote });
+      }
+      if (/封鎖することができません|封鎖できません/.test(analysis)) {
+        const entity = jaEntity(/本施設|施設/.test(analysis) ? "施設" : null, jaSubject, lastAccessEntity) || "施設";
+        emit({ type: "public_promise", entity, quote });
+      }
+      if (/鍵開け|解錠/.test(analysis) && !/施錠/.test(analysis)) {
+        const entity = jaEntity(jaSubject, lastAccessEntity) || "入口";
+        emit({ type: "access_rule", entity, quote });
+      }
+    }
+
     // --- time-overlap legs ---------------------------------------------
     if (
       audience === "public" && times.kind !== "none" &&
       /(?:doors open|(?:admission|entry) (?:begins|starts)|opens? to\b|may enter)/i.test(analysis)
     ) {
-      const entity = entityOr(subject, mentioned(analysis)) || "doors";
+      const entity =
+        (subject && !/opening times|door opening/i.test(subject) ? entityOr(subject) : null) ||
+        mentioned(analysis) || "doors";
       register(entity);
       emittedDoors = emit({ type: "public_promise", entity, quote });
     }
@@ -2149,4 +2368,4 @@ function buildReviewReport({ coverageStatus, coverage, failures, findings }) {
   return lines.join("\n").trim();
 }
 
-export { chunkText, verifyQuote, parseTimes, parseDate, datesCompatible, parseAudience, parseAccessRule, parseActivities, parseClaimSemantics, parseDurationMinutes, normalizeEntity, buildClaim, runChecks, fmtTime, decodeEntities, isUnknownClaim, applyUnknownGate, UNKNOWN_THRESHOLD, sha256Hex, findingContentHash, findingStillHolds, assessFindingRecheck, remediationIssueTextHash, summarizeActionPayloadForLog, entityMatch, entityAliasKey, quoteContainsEntity, buildReviewReport, decisionTextFor, scanServiceWindowCandidates, scanLegCandidates, dedupeFindings, canonicalEntityKey };
+export { chunkText, verifyQuote, parseTimes, parseDate, datesCompatible, parseAudience, parseAccessRule, parseActivities, parseClaimSemantics, parseDurationMinutes, normalizeEntity, buildClaim, runChecks, fmtTime, decodeEntities, isUnknownClaim, applyUnknownGate, UNKNOWN_THRESHOLD, sha256Hex, findingContentHash, findingStillHolds, assessFindingRecheck, remediationIssueTextHash, summarizeActionPayloadForLog, entityMatch, entityAliasKey, quoteContainsEntity, buildReviewReport, decisionTextFor, scanServiceWindowCandidates, scanLegCandidates, dedupeFindings, canonicalEntityKey, parseWeekdays, weekdayRelation };

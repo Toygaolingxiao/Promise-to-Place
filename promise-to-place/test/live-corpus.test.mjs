@@ -116,3 +116,69 @@ test("corpus scope: explicit+selector mixes never expand", () => {
   assert.equal(normalizeScopeInputs({ spaceKey: "HL" }).hasSelector, true);
   assert.equal(normalizeScopeInputs({ projectKey: "PTP" }).hasSelector, true);
 });
+
+// Real-format corpus (2026-12-15 unseen probe): synthetic documents in
+// the formats real venue/service pages use — meridiem dotted times,
+// hyphen ranges, weekday windows, non-pipe run-sheet rows, Japanese
+// manuals. Scanner recall floors; every claim verbatim + classified.
+const REAL_FORMAT = [
+  ["run sheet rows", 6, [
+    "06:00 Site access opens Main gate Site Manager Security on duty",
+    "06:30 Stage build begins Stage area Production crew",
+    "10:00 Gates open to public Entry points Gate staff",
+    "13:00 Main performance Main stage Stage Manager",
+    "22:00 Event close All exits Security and Staff",
+    "23:00 Site packdown Whole site Contractors",
+  ].join("\n")],
+  ["service hours weekday", 2,
+    "The team of technicians work Monday to Friday: 08:45 - 16:45.\n" +
+    "Normal working hours are Monday to Friday, 08:45 - 16:45."],
+  ["access meridiem", 3,
+    "The venue has step-free access from the street into all areas.\n" +
+    "Door opening times are usually around 7.30pm.\n" +
+    "The box office is open from 10.00am to 4.00pm, Monday to Friday."],
+  ["hire terms", 2,
+    "Standard hiring times Monday-Friday 8am - 10.30pm, Saturday 8am - 10.30pm.\n" +
+    "Rooms not hired will be locked and may be alarmed."],
+  ["venue terms", 2,
+    "Access will be restricted outside the nominated times and the Front Doors will be locked.\n" +
+    "The Administration Office is open Monday to Friday, from 9:00am-5:00pm."],
+  ["campus faq", 3,
+    "Campus Hours: 8 am - 5 pm weekdays. Security Guard Hours: 6-9:00 pm weekdays.\n" +
+    "Main lobby doors unlocked: 6 am-7 pm weekdays.\n" +
+    "Campus spaces are locked 24/7 and require advance notice."],
+  ["ja park manual", 3,
+    "音を出せる時間は、原則10：00～20：00までとする。\n" +
+    "イベント利用時間は原則 6:00～21:00までとする。\n" +
+    "車両の搬入・搬出の実施可能時間は、8:00～11:00、21:00～22:00の間となります。\n" +
+    "設営中も公園として本施設を封鎖することができません。"],
+  ["ja hall manual", 2,
+    "基本時間は 9:00~20:00 です。\n" +
+    "23:30～翌 7:30 の間、ビルの正面エントランスは施錠されます。\n" +
+    "ご利用時間の 10 分前より鍵開けが可能です。"],
+];
+for (const [name, floor, text] of REAL_FORMAT) {
+  test(`real-format ${name}: >=${floor} verbatim classified claims`, () => {
+    const d = { docId: name, title: name, version: "v1", text };
+    const cands = core.scanLegCandidates(text);
+    assert.ok(cands.length >= floor, `${name}: ${cands.length} < ${floor}`);
+    for (const [i, cand] of cands.entries()) {
+      assert.ok(text.includes(cand.quote), `${name} quote verbatim: ${cand.quote}`);
+      const r = core.buildClaim(d, { ...cand, claimId: `U${i}` });
+      assert.ok(r.ok, `${name} builds: ${cand.type}`);
+      assert.ok(!core.isUnknownClaim(r.claim), `${name} classified: ${cand.type}:${cand.entity}`);
+    }
+  });
+}
+
+test("time formats: dotted meridiem, noon, bare-hour inheritance, fullwidth", () => {
+  assert.equal(core.parseTimes("doors around 7.30pm").at, 19 * 60 + 30);
+  assert.equal(core.parseTimes("open 10.00am to 4.00pm").end, 16 * 60);
+  assert.equal(core.parseTimes("closes 12 noon").at, 720);
+  assert.equal(core.parseTimes("security 6-9:00 pm").start, 18 * 60);
+  assert.equal(core.parseTimes("11-1pm").start, 11 * 60);
+  assert.equal(core.parseTimes("10：00～20：00").end, 20 * 60);
+  assert.deepEqual(core.parseTimes("Monday to Friday 08:45 - 16:45").weekdays, [0, 1, 2, 3, 4]);
+  assert.equal(core.weekdayRelation({ weekdays: [0, 1, 2, 3, 4] }, { weekdays: [5] }), "disjoint");
+  assert.equal(core.weekdayRelation({ weekdays: [0, 1, 2, 3, 4] }, {}), "partial");
+});
