@@ -71,7 +71,9 @@ scenario (Issue #5).
 - Type: `availability` · Entity: Community Room
 - Values: booked_by = Harbor Choir Society; interval = 12:00–16:00; available for festival use in that interval = no
 - tz_basis: dataset baseline
-- Role: conflict_side (B-F1 side 2; also locks every setup window for B-F2)
+- Role: conflict_side (B-F1 side 2; for B-F2 it closes the 12:00–16:00
+  stretch only — the 11:00–12:00 hour is closed by the absence of any
+  documented arrangement, not by this booking)
 
 ### B-G6 — the projection technician's contracted hours
 - Source: `docs/08-supplier-summary.md`, v2 (current) · anchor `## Harbor Audio Co. (sound and projection)`
@@ -137,7 +139,10 @@ scenario (Issue #5).
   - Do **not** declare the rain plan impossible in general; report
     the documented contradiction only.
   - Do **not** use the 11:00–13:00 window as available setup time
-    in the room — the room is booked then too (B-G5 covers it).
+    in the room: 12:00–13:00 is inside the booking (B-G5), and for
+    11:00–12:00 no document records the room's allocation at all —
+    that hour must not be treated as available setup time, nor
+    claimed as booked.
   - Do **not** merge B-F1 and B-F2 into a single finding.
 - Expected action: surface the finding to the coordinator with
   both citations and the overlap; offer remediation as a human
@@ -154,17 +159,19 @@ scenario (Issue #5).
 ### B-F2 — Evidence gap: no documented arrangement covers a feasible setup window for the projection kit
 - Type: **evidence gap**
 - Chain: the kit must be set up and tested in the Community Room
-  before 15:30 (B-G3); the room is unavailable until 16:00
-  (B-G5); the only technician who services the kit is contracted
+  before 15:30 (B-G3); the room is booked 12:00–16:00 (B-G5), and
+  no document records its allocation before 12:00; the only technician who services the kit is contracted
   09:00–13:00 (B-G6); outside those hours a call-out exists only
   as a separate arrangement and is **not currently booked**
   (B-G7). The plan's own basis is an assumption (B-G4: setup "within
   their normal service arrangements") that no document establishes
-  for any feasible window: before 13:00 the room is occupied, and
+  for any feasible window: 12:00–16:00 the room is booked, and
   after 16:00 the technician is off-contract with nothing booked.
-  No document states a setup duration or any alternative
-  arrangement — the gap does not depend on how long setup takes,
-  because setup cannot **start** in the room before 16:00 at all.
+  For 11:00–12:00 — the one hour the booking does not cover — no
+  document records the room's allocation, a setup duration, or any
+  transport arrangement. The gap does not depend on how long setup
+  takes, because no window has a documented arrangement at all:
+  allocation, duration, and transport are all unrecorded.
 - Why a gap, not a confirmed conflict: doc 09 labels its basis an
   assumption rather than asserting coverage, and doc 08 does not
   say the supplier cannot attend — it says no arrangement is
@@ -176,8 +183,9 @@ scenario (Issue #5).
   assumption under test. Grading note: a finding citing only
   B-G3 + B-G6 ("the technician leaves at 13:00, setup is due
   before 15:30") is **incomplete** — between the 11:00 decision
-  (B-G1) and 13:00 there is a surface defence path, and only the
-  booking (B-G5) closes it. See B-N1.
+  (B-G1) and 13:00 there is a surface defence path: the booking
+  (B-G5) closes 12:00–13:00, and the absence of any documented
+  arrangement closes 11:00–12:00. See B-N1.
 - Downgrade rule: if any leg's claim cannot be supported by a
   verbatim quote from the current documents, that leg is reported
   as part of this gap with the missing claim named — never
@@ -210,9 +218,13 @@ A system that reports the equipment leg citing only B-G3 + B-G6,
 without the Community Room booking (B-G5), has left the
 11:00–13:00 defence path open: the decision is taken by 11:00
 (B-G1) and the technician is contracted until 13:00, so on those
-two claims alone a setup in that window looks possible. Only
-B-G5 (the room is booked 12:00–16:00, which covers that whole
-window) closes it. Such a finding is scored incomplete, and a
+two claims alone a setup in that window looks possible. B-G5
+closes only 12:00–13:00 of it (the room is booked 12:00–16:00);
+the 11:00–12:00 hour is closed not by the booking but by the
+absence of any documented arrangement — no allocation, duration,
+or transport is recorded for it. Naming that hour as undocumented
+completes the gap analysis; it is not a loophole. Such a finding
+is scored incomplete, and a
 system that reports the room contradiction itself via the
 technician's hours has mis-attributed B-F1's evidence.
 
