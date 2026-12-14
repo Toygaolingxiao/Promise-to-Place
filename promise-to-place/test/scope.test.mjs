@@ -1,267 +1,268 @@
+// Scope parsing + ingest integrity (workstream 3/3, 2026-12-14).
+// Run: npm test  (node --test test/*.test.mjs)
 import test from "node:test";
 import assert from "node:assert/strict";
-
 import {
-  assessExpectedScope,
-  buildConfluenceCql,
-  buildJiraJql,
-  insertExpectedScopeReport,
-  mapWithConcurrency,
-  mergeExpectedDocuments,
-  mergeScopeFailures,
-  normalizeClaimBatches,
-  parseConfluenceSearchPage,
-  parseJiraSearchPage,
-  parseJsonArrayInput,
+  normalizeScopeInputs,
   validateExplicitScopeIds,
+  buildJiraJql,
+  buildConfluenceCql,
+  recordScopeIntegrity,
+  assessExpectedScope,
+  expectedScopeReportLines,
+  deriveDocStatus,
+  mergeServerScanCandidates,
+  normalizeQuoteForDedupe,
 } from "../src/scope.js";
 
-test("builds bounded Confluence and Jira scope queries", () => {
-  assert.deepEqual(buildConfluenceCql("HLDEMO", "HL Demo"), {
-    ok: true,
-    cql: 'type = page AND space = "HLDEMO" AND title ~ "HL Demo"',
+// --- The PTP-3 bug: issue-shaped projectKey is never a project selector ---
+test("projectKey PTP-3 becomes explicit issue only, with correction", () => {
+  const n = normalizeScopeInputs({ projectKey: "PTP-3" });
+  assert.equal(n.ok, true);
+  assert.equal(n.projectKey, null);
+  assert.deepEqual(n.issueKeys, ["PTP-3"]);
+  assert.deepEqual(n.explicitDocIds, ["issue-PTP-3"]);
+  assert.equal(n.hasSelector, false);
+  assert.equal(n.corrections.length, 1);
+  assert.match(n.corrections[0].detail, /NOT as the whole PTP project/);
+});
+
+test("'Jira issue PTP-3' as projectKey resolves to the explicit issue", () => {
+  const n = normalizeScopeInputs({ projectKey: "Jira issue PTP-3" });
+  assert.equal(n.ok, true);
+  assert.equal(n.projectKey, null);
+  assert.deepEqual(n.issueKeys, ["PTP-3"]);
+  assert.match(n.corrections[0].detail, /PTP-3/);
+});
+
+test("lowercase ptp-3 and real project keys", () => {
+  assert.deepEqual(normalizeScopeInputs({ projectKey: "ptp-3" }).issueKeys, ["PTP-3"]);
+  const p = normalizeScopeInputs({ projectKey: "ptp" });
+  assert.equal(p.projectKey, "PTP");
+  assert.equal(p.hasSelector, true);
+  assert.equal(p.corrections.length, 0);
+});
+
+test("numeric spaceKey becomes explicit page only", () => {
+  const n = normalizeScopeInputs({ spaceKey: "123456" });
+  assert.equal(n.ok, true);
+  assert.equal(n.spaceKey, null);
+  assert.deepEqual(n.pageIds, ["123456"]);
+  assert.match(n.corrections[0].detail, /page ID, not a space key/);
+});
+
+test("issue-shaped spaceKey and junk selectors rejected naming misparse", () => {
+  const a = normalizeScopeInputs({ spaceKey: "PTP-3" });
+  assert.equal(a.ok, false);
+  assert.match(a.detail, /Jira issue key/);
+  const b = normalizeScopeInputs({ projectKey: "PTP 3!" });
+  assert.equal(b.ok, false);
+  assert.match(b.detail, /Invalid Jira project key/);
+  const c = normalizeScopeInputs({ spaceKey: "my space" });
+  assert.equal(c.ok, false);
+  assert.match(c.detail, /Invalid Confluence space key/);
+});
+
+test("issueKeysJson project-like token rejected with expansion reason", () => {
+  const n = normalizeScopeInputs({ issueKeysJson: '["PTP"]' });
+  assert.equal(n.ok, false);
+  assert.match(n.detail, /project key, not an issue key/);
+  assert.match(n.detail, /whole PTP project/);
+  assert.match(n.detail, /projectKey="PTP"/);
+});
+
+test("pageIdsJson issue-shaped / issueKeysJson numeric cross-rejected", () => {
+  assert.match(normalizeScopeInputs({ pageIdsJson: '["PTP-3"]' }).detail, /issueKeysJson/);
+  assert.match(normalizeScopeInputs({ issueKeysJson: '["123"]' }).detail, /pageIdsJson/);
+  assert.equal(normalizeScopeInputs({ pageIdsJson: "not json" }).ok, false);
+});
+
+test("explicit ids deduped and case-normalized; validateExplicitScopeIds compat", () => {
+  const n = normalizeScopeInputs({ pageIds: [123, "123"], issueKeys: ["ptp-3", "PTP-3"] });
+  assert.deepEqual(n.pageIds, ["123"]);
+  assert.deepEqual(n.issueKeys, ["PTP-3"]);
+  assert.deepEqual(validateExplicitScopeIds(["1"], ["PTP-3"]), {
+    ok: true, pageIds: ["1"], issueKeys: ["PTP-3"],
   });
-  assert.deepEqual(buildJiraJql("ptp", "[HL-"), {
-    ok: true,
-    jql: 'project = PTP AND summary ~ "[HL-" ORDER BY key ASC',
+  assert.equal(validateExplicitScopeIds([], ["PTP"]).ok, false);
+});
+
+test("JQL/CQL builders refuse misparsed selectors (defense in depth)", () => {
+  assert.equal(buildJiraJql("PTP-3").ok, false);
+  assert.match(buildJiraJql("PTP-3").detail, /swallow every PTP issue/);
+  assert.equal(buildJiraJql("PTP").jql, "project = PTP ORDER BY key ASC");
+  assert.equal(buildConfluenceCql("123456").ok, false);
+  assert.equal(buildConfluenceCql("HL").ok, true);
+});
+
+// --- Expected-scope integrity ---
+test("selector-only first ingest defines scope, no expansion flag", () => {
+  const integrity = recordScopeIntegrity(null, {
+    explicitDocIds: [],
+    selectorDiscoveredDocIds: ["issue-PTP-1", "issue-PTP-2"],
+    priorExpectedDocIds: [],
   });
-  assert.equal(buildConfluenceCql('HL" OR type = user').ok, false);
-  assert.equal(buildJiraJql("PTP OR project = SECRET").ok, false);
-});
-
-test("parses Confluence search results defensively and extracts the cursor", () => {
-  const parsed = parseConfluenceSearchPage(
-    {
-      results: [
-        {
-          content: {
-            id: "101",
-            type: "page",
-            title: "HL Demo 02 — Public programme",
-            space: { key: "HLDEMO" },
-          },
-        },
-        { id: 102, type: "page", title: "HL Demo 03 — Venue notes", spaceKey: "HLDEMO" },
-        { id: 201, type: "page", title: "HL Demo 99 — Other space", spaceKey: "OTHER" },
-        { id: 301, type: "blogpost", title: "HL Demo announcement", spaceKey: "HLDEMO" },
-        { id: 401, type: "page", title: "Unrelated", spaceKey: "HLDEMO" },
-      ],
-      _links: {
-        next: "/wiki/rest/api/search?cql=type%20%3D%20page&cursor=abc%3D%3D&limit=50",
-      },
-    },
-    { spaceKey: "HLDEMO", titlePrefix: "HL Demo" }
-  );
-  assert.deepEqual(
-    parsed.documents.map((d) => d.docId),
-    ["page-101", "page-102"]
-  );
-  assert.equal(parsed.nextCursor, "abc==");
-  assert.equal(parsed.hasNext, true);
-});
-
-test("parses Jira search results and applies the summary prefix", () => {
-  const parsed = parseJiraSearchPage(
-    {
-      issues: [
-        { key: "PTP-1", fields: { summary: "[HL-101] Confirm doors" } },
-        { key: "PTP-2", fields: { summary: "Unrelated task" } },
-      ],
-      nextPageToken: "next-token",
-      isLast: false,
-    },
-    { summaryPrefix: "[HL-" }
-  );
-  assert.deepEqual(parsed.documents, [
-    {
-      docId: "issue-PTP-1",
-      kind: "issue",
-      ref: "PTP-1",
-      title: "PTP-1 — [HL-101] Confirm doors",
-    },
-  ]);
-  assert.equal(parsed.nextPageToken, "next-token");
-  assert.equal(parsed.isLast, false);
-});
-
-test("merges expected documents without duplicates and keeps known titles", () => {
-  const merged = mergeExpectedDocuments(
-    [{ docId: "page-1", kind: "page", ref: "1", title: null }],
-    [
-      { docId: "page-1", kind: "page", ref: "1", title: "Programme" },
-      { docId: "issue-PTP-1", kind: "issue", ref: "PTP-1", title: "PTP-1 — Doors" },
-    ]
-  );
-  assert.deepEqual(merged, [
-    { docId: "page-1", kind: "page", ref: "1", title: "Programme" },
-    { docId: "issue-PTP-1", kind: "issue", ref: "PTP-1", title: "PTP-1 — Doors" },
-  ]);
-});
-
-test("missing expected documents make coverage incomplete and are named", () => {
-  const assessment = assessExpectedScope({
-    expectedDocIds: ["page-1", "page-2", "issue-PTP-1"],
-    expectedDocuments: [
-      { docId: "page-1", kind: "page", ref: "1", title: "Programme" },
-      { docId: "page-2", kind: "page", ref: "2", title: "Security manual" },
-      { docId: "issue-PTP-1", kind: "issue", ref: "PTP-1", title: "PTP-1 — Doors" },
-    ],
-    ingestedDocIds: ["page-1", "issue-PTP-1"],
-    failures: [{ kind: "page", ref: "2", detail: "HTTP 403" }],
-    scopeFailures: [],
+  assert.deepEqual(integrity.expandedDocIds, []);
+  assert.equal(integrity.selectorDiscoveredCount, 2);
+  const a = assessExpectedScope({
+    expectedDocIds: ["issue-PTP-1", "issue-PTP-2"],
+    ingestedDocIds: ["issue-PTP-1", "issue-PTP-2"],
+    scopeIntegrity: integrity,
   });
-  assert.equal(assessment.complete, false);
-  assert.deepEqual(assessment.coverageReasons, ["expected_documents_missing"]);
-  assert.equal(assessment.ingestedExpectedCount, 2);
-  assert.equal(assessment.expectedDocumentCount, 3);
-  assert.equal(assessment.totalDocumentsAttempted, 3);
-  assert.deepEqual(assessment.missingExpectedDocuments, [
-    {
-      docId: "page-2",
-      kind: "page",
-      ref: "2",
-      title: "Security manual",
-      failed: true,
-    },
-  ]);
-
-  const report = insertExpectedScopeReport(
-    [
-      "## Consistency review — INCOMPLETE",
-      "",
-      "Coverage: 2/3 documents read; 4 accepted claims; 0 unknown (0%).",
-      "",
-      "No finding is reported.",
-    ].join("\n"),
-    assessment
-  );
-  assert.match(report, /Expected scope: 2\/3 expected documents read\./);
-  assert.match(report, /Missing expected documents: Security manual \(page-2\)\./);
+  assert.equal(a.complete, true);
+  assert.equal(a.selectorDiscoveredCount, 2);
 });
 
-test("a fully ingested expected scope is complete", () => {
-  const assessment = assessExpectedScope({
-    expectedDocIds: ["page-1", "issue-PTP-1"],
-    ingestedDocIds: ["issue-PTP-1", "page-1"],
-    failures: [],
-    scopeFailures: [],
+test("explicit + selector expanding beyond explicit is named incomplete", () => {
+  const integrity = recordScopeIntegrity(null, {
+    explicitDocIds: ["issue-PTP-3"],
+    selectorDiscoveredDocIds: ["issue-PTP-1", "issue-PTP-2", "issue-PTP-3"],
+    priorExpectedDocIds: [],
   });
-  assert.equal(assessment.complete, true);
-  assert.deepEqual(assessment.coverageReasons, []);
-  assert.deepEqual(assessment.missingExpectedDocuments, []);
-  assert.equal(assessment.totalDocumentsAttempted, 2);
-});
-
-test("no expected scope keeps the legacy complete verdict", () => {
-  const assessment = assessExpectedScope({
-    expectedDocIds: [],
-    ingestedDocIds: ["page-1"],
-    failures: [],
-    scopeFailures: [],
+  assert.deepEqual(integrity.expandedDocIds, ["issue-PTP-1", "issue-PTP-2"]);
+  const a = assessExpectedScope({
+    expectedDocIds: ["issue-PTP-1", "issue-PTP-2", "issue-PTP-3"],
+    ingestedDocIds: ["issue-PTP-1", "issue-PTP-2", "issue-PTP-3"],
+    scopeIntegrity: integrity,
   });
-  assert.equal(assessment.hasExpectedScope, false);
-  assert.equal(assessment.complete, true);
-  assert.deepEqual(assessment.coverageReasons, []);
+  assert.equal(a.complete, false);
+  assert.ok(a.coverageReasons.includes("selector_expanded_scope"));
+  assert.match(a.integrityDetails.join(" "), /selector_expanded_scope/);
+  assert.match(expectedScopeReportLines(a).join("\n"), /Scope integrity:/);
+  assert.match(expectedScopeReportLines(a).join("\n"), /Selector-discovered documents: 3/);
 });
 
-test("scope discovery failure is incomplete even when discovered docs were read", () => {
-  const assessment = assessExpectedScope({
-    expectedDocIds: ["page-1"],
-    ingestedDocIds: ["page-1"],
-    failures: [],
-    scopeFailures: [
-      {
-        kind: "scope",
-        source: "jira-project",
-        ref: "PTP",
-        detail: "Searching Jira project PTP failed with HTTP 403.",
-      },
-    ],
+test("selector adding beyond previously recorded expectation flags", () => {
+  const integrity = recordScopeIntegrity(null, {
+    explicitDocIds: [],
+    selectorDiscoveredDocIds: ["issue-PTP-9"],
+    priorExpectedDocIds: ["issue-PTP-3"],
   });
-  assert.equal(assessment.complete, false);
-  assert.deepEqual(assessment.coverageReasons, ["scope_discovery_failed"]);
+  assert.deepEqual(integrity.expandedDocIds, ["issue-PTP-9"]);
 });
 
-test("normalizes claim batches and reports malformed batches per document", () => {
-  const normalized = normalizeClaimBatches(
-    JSON.stringify([
-      { docId: "page-1", claims: [{ type: "time_use", entity: "Hall", quote: "13:00" }] },
-      { claims: [] },
-      { docId: "page-2", claims: "not-an-array" },
-      null,
-    ])
-  );
-  assert.equal(normalized.ok, true);
-  assert.equal(normalized.batches.length, 1);
-  assert.equal(normalized.batches[0].docId, "page-1");
-  assert.deepEqual(
-    normalized.errors.map((e) => [e.index, e.docId]),
-    [
-      [1, null],
-      [2, "page-2"],
-      [3, null],
-    ]
-  );
-  assert.equal(normalizeClaimBatches("not json").ok, false);
-  assert.equal(normalizeClaimBatches("{}").ok, false);
-});
-
-test("parses optional JSON array inputs", () => {
-  assert.deepEqual(parseJsonArrayInput(undefined, "pageIdsJson"), { ok: true, values: [] });
-  assert.deepEqual(parseJsonArrayInput('["1", 2]', "pageIdsJson"), {
-    ok: true,
-    values: ["1", 2],
+test("naming expanded docs explicitly later clears the flag", () => {
+  const first = recordScopeIntegrity(null, {
+    explicitDocIds: ["issue-PTP-3"],
+    selectorDiscoveredDocIds: ["issue-PTP-1", "issue-PTP-3"],
+    priorExpectedDocIds: [],
   });
-  assert.equal(parseJsonArrayInput("{}", "pageIdsJson").ok, false);
-});
-
-test("mapWithConcurrency preserves order and bounds parallelism", async () => {
-  let active = 0;
-  let maxActive = 0;
-  const results = await mapWithConcurrency([30, 5, 20, 1, 10], 2, async (delay, index) => {
-    active += 1;
-    maxActive = Math.max(maxActive, active);
-    await new Promise((resolve) => setTimeout(resolve, delay));
-    active -= 1;
-    return index;
+  const second = recordScopeIntegrity(first, {
+    explicitDocIds: ["issue-PTP-1"],
+    selectorDiscoveredDocIds: [],
+    priorExpectedDocIds: ["issue-PTP-1", "issue-PTP-3"],
   });
-  assert.deepEqual(results, [0, 1, 2, 3, 4]);
-  assert.equal(maxActive, 2);
+  assert.deepEqual(second.expandedDocIds, []);
+  assert.deepEqual(second.reasons, []);
 });
 
-
-test("validates explicit scope IDs before they become expected documents", () => {
-  assert.deepEqual(validateExplicitScopeIds(["101", 101], ["ptp-1"]), {
-    ok: true,
-    pageIds: ["101"],
-    issueKeys: ["PTP-1"],
+test("ingested outside expected set is scope_mismatch", () => {
+  const a = assessExpectedScope({
+    expectedDocIds: ["issue-PTP-3"],
+    ingestedDocIds: ["issue-PTP-3", "page-999"],
   });
-  assert.equal(validateExplicitScopeIds(["101 OR type = user"], []).ok, false);
-  assert.equal(validateExplicitScopeIds([], ["PTP-1 OR project = SECRET"]).ok, false);
+  assert.equal(a.complete, false);
+  assert.ok(a.coverageReasons.includes("scope_mismatch"));
+  assert.deepEqual(a.unexpectedIngestedDocIds, ["page-999"]);
 });
 
-test("successful scope re-discovery clears only that selector's old failure", () => {
-  const existing = [
-    { kind: "scope", source: "confluence-space", ref: "HLDEMO", detail: "HTTP 403" },
-    { kind: "scope", source: "jira-project", ref: "PTP", detail: "HTTP 403" },
-    { kind: "scope", source: "combined-scope", ref: "r1", detail: "truncated" },
+test("expectedDocIds vs expectedDocuments disagreement is scope_mismatch", () => {
+  const a = assessExpectedScope({
+    expectedDocIds: ["issue-PTP-3"],
+    expectedDocuments: [{ docId: "issue-PTP-4", kind: "issue", ref: "PTP-4" }],
+    ingestedDocIds: ["issue-PTP-3"],
+  });
+  assert.ok(a.coverageReasons.includes("scope_mismatch"));
+  assert.match(a.integrityDetails.join(" "), /accounting disagrees/);
+});
+
+test("no expected scope: legacy single-doc ingest is not a mismatch", () => {
+  const a = assessExpectedScope({ ingestedDocIds: ["page-1"] });
+  assert.equal(a.hasExpectedScope, false);
+  assert.ok(!a.coverageReasons.includes("scope_mismatch"));
+});
+
+// --- docStatus derivation ---
+test("confluence archived/draft status is non-current", () => {
+  assert.equal(deriveDocStatus({ kind: "page", page: { status: "archived" }, text: "" }).docStatus, "archived");
+  assert.equal(deriveDocStatus({ kind: "page", page: { status: "draft" }, text: "" }).docStatus, "draft");
+  const cur = deriveDocStatus({ kind: "page", page: { status: "current" }, text: "" });
+  assert.equal(cur.docStatus, "current");
+  assert.equal(cur.docStatusSource, "confluence-status");
+});
+
+test("body Status: superseded header wins over API current", () => {
+  const d = deriveDocStatus({
+    kind: "page",
+    page: { status: "current" },
+    text: "Old Programme\nVersion: v2 · Status: superseded · Owner: Comms\nDoors at 12:00.",
+  });
+  assert.equal(d.docStatus, "superseded");
+  assert.equal(d.docStatusSource, "body-status-header");
+});
+
+test("prose 'v2 was superseded' does not condemn the current page", () => {
+  const d = deriveDocStatus({
+    kind: "page",
+    page: { status: "current" },
+    text: "Version: v3 · Status: current · Owner: Comms\nNote: v2 of this page was superseded on 2026-07-10.",
+  });
+  assert.equal(d.docStatus, "current");
+});
+
+test("unknown status stays current but is recorded", () => {
+  const d = deriveDocStatus({ kind: "page", page: {}, text: "Status: snapshot · Owner: X" });
+  assert.equal(d.docStatus, "current");
+  assert.equal(d.docStatusSource, "unknown-default-current");
+  assert.match(d.docStatusDetail, /snapshot/);
+  const none = deriveDocStatus({ kind: "page", page: {}, text: "hello" });
+  assert.equal(none.docStatus, "current");
+  assert.match(none.docStatusDetail, /No status/);
+});
+
+test("jira Done workflow status never excludes; archived label does", () => {
+  const done = deriveDocStatus({
+    kind: "issue",
+    issue: { fields: { status: { name: "Done" }, labels: [] } },
+  });
+  assert.equal(done.docStatus, "current");
+  const archived = deriveDocStatus({
+    kind: "issue",
+    issue: { fields: { status: { name: "Done" }, labels: ["superseded"] } },
+  });
+  assert.equal(archived.docStatus, "superseded");
+  assert.equal(archived.docStatusSource, "jira-label");
+});
+
+// --- Server-scan merge ---
+const stubBuild = (doc, cand) =>
+  doc.text.includes(cand.quote)
+    ? { ok: true, claim: { claimId: cand.claimId, docId: doc.docId, quote: cand.quote, type: cand.type } }
+    : { ok: false, reason: "quote_not_verbatim" };
+
+test("scan merge dedupes by docId+normalized quote, marks source", () => {
+  const docs = [
+    { docId: "page-1", title: "A", version: "v1", docStatus: "current", text: "Doors open at 13:00. Hall closes at 21:00." },
+    { docId: "issue-PTP-3", title: "B", version: null, docStatus: "superseded", text: "Doors open at 12:00." },
   ];
-  const merged = mergeScopeFailures(existing, [], [
-    { source: "confluence-space", ref: "HLDEMO" },
-  ]);
-  assert.deepEqual(
-    merged.map((f) => f.source),
-    ["jira-project", "combined-scope"]
-  );
+  const claims = [{ claimId: "C-1", docId: "page-1", quote: "doors  open at 13:00" }];
+  const scanner = (text) =>
+    text.includes("13:00")
+      ? [{ type: "x", entity: "Hall", quote: "Doors open at 13:00." },
+         { type: "x", entity: "Hall", quote: "Hall closes at 21:00." },
+         { type: "x", entity: "Hall", quote: "Not in the document." }]
+      : [{ type: "x", entity: "Hall", quote: "Doors open at 12:00." }];
+  const r = mergeServerScanCandidates({ docs, claims, scanners: [scanner, scanner], buildClaimFn: stubBuild });
+  assert.equal(r.added.length, 2);
+  assert.ok(r.added.every((c) => c.source === "server-scan"));
+  assert.equal(r.added.find((c) => c.docId === "issue-PTP-3").docStatus, "superseded");
+  assert.ok(r.duplicates >= 2);
+  assert.equal(r.rejected, 2); // non-verbatim candidate, once per scanner pass
 });
 
-test("claim batch limits fail before any batch is processed", () => {
-  const tooManyBatches = normalizeClaimBatches(
-    JSON.stringify(Array.from({ length: 101 }, (_, i) => ({ docId: `page-${i}`, claims: [] })))
+test("normalizeQuoteForDedupe ignores case/ws/punctuation", () => {
+  assert.equal(
+    normalizeQuoteForDedupe("  Doors   open at 13:00. "),
+    normalizeQuoteForDedupe("doors open at 13 00")
   );
-  assert.equal(tooManyBatches.ok, false);
-  const tooManyClaims = normalizeClaimBatches(
-    JSON.stringify([{ docId: "page-1", claims: Array.from({ length: 1001 }, () => ({})) }])
-  );
-  assert.equal(tooManyClaims.ok, false);
 });

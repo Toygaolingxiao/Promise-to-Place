@@ -252,6 +252,14 @@ modules:
         ambiguous, do not retry it on your own; report the server status
         and message exactly as returned and stop.
 
+        10. Scope shapes are exact: a Jira issue key (PTP-3) is one issue,
+        never its project; a project key (PTP) is the whole project only
+        when the user asked for the project. Pass named issues in
+        issueKeysJson and named pages in pageIdsJson. If an action result
+        carries corrections or scope-integrity details, relay them to the
+        user verbatim before the report — a corrected or expanded scope
+        is never silent.
+
       conversationStarters:
         - "Run the Harbor Lights demo end to end, then review the seeded scope"
         - "Review the pages and issues I name for cross-document contradictions"

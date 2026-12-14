@@ -28,6 +28,47 @@ function logPayload(actionName, payload) {
   }
 }
 
+// Single-document / selector input guards (scope.js owns the shapes).
+// "Jira issue PTP-3" as an issueKey resolves to PTP-3; a bare "PTP"
+// never does. An issue-shaped projectKey is an error wherever a real
+// project is required, never a silent whole-project expansion.
+function normalizeSingleIssueKey(raw) {
+  const direct = normalizeScopeInputs({ issueKeys: [raw] });
+  if (direct.ok) return { ok: true, issueKey: direct.issueKeys[0] };
+  const viaPhrase = normalizeScopeInputs({ projectKey: raw });
+  if (viaPhrase.ok && viaPhrase.issueKeys.length === 1) {
+    return { ok: true, issueKey: viaPhrase.issueKeys[0], correction: viaPhrase.corrections[0] || null };
+  }
+  return { ok: false, detail: direct.detail };
+}
+function normalizeSinglePageId(raw) {
+  const direct = normalizeScopeInputs({ pageIds: [raw] });
+  if (direct.ok) return { ok: true, pageId: direct.pageIds[0] };
+  return { ok: false, detail: direct.detail };
+}
+function normalizeProjectKeyInput(raw) {
+  const n = normalizeScopeInputs({ projectKey: raw });
+  if (!n.ok) return { ok: false, detail: n.detail };
+  if (n.corrections.length || !n.projectKey) {
+    return {
+      ok: false,
+      detail: `${n.corrections[0]?.detail || `Invalid Jira project key: ${raw}.`} A real project key (for example "PTP") is required here; nothing was created or searched.`,
+    };
+  }
+  return { ok: true, projectKey: n.projectKey };
+}
+function normalizeSpaceKeyInput(raw) {
+  const n = normalizeScopeInputs({ spaceKey: raw });
+  if (!n.ok) return { ok: false, detail: n.detail };
+  if (n.corrections.length || !n.spaceKey) {
+    return {
+      ok: false,
+      detail: `${n.corrections[0]?.detail || `Invalid Confluence space key: ${raw}.`} A real space key (for example "HL") is required here; nothing was created or searched.`,
+    };
+  }
+  return { ok: true, spaceKey: n.spaceKey };
+}
+
 function stripHtml(html) {
   return (html || "")
     .replace(/<[^>]*>/g, " ")
@@ -70,10 +111,13 @@ function textToAdf(text) {
 // ---------------------------------------------------------------------------
 export async function fetchJiraIssue(payload) {
   logPayload("fetchJiraIssue", payload);
-  const issueKey = pickInput(payload, "issueKey");
-  if (!issueKey) {
+  const rawIssueKey = pickInput(payload, "issueKey");
+  if (!rawIssueKey) {
     return { status: "error", detail: "No issueKey input was provided." };
   }
+  const normalizedIssue = normalizeSingleIssueKey(rawIssueKey);
+  if (!normalizedIssue.ok) return { status: "error", detail: normalizedIssue.detail };
+  const issueKey = normalizedIssue.issueKey;
   const res = await api
     .asUser()
     .requestJira(route`/rest/api/3/issue/${issueKey}`);
@@ -102,10 +146,13 @@ export async function fetchJiraIssue(payload) {
 // ---------------------------------------------------------------------------
 export async function fetchConfluencePage(payload) {
   logPayload("fetchConfluencePage", payload);
-  const pageId = pickInput(payload, "pageId");
-  if (!pageId) {
+  const rawPageId = pickInput(payload, "pageId");
+  if (!rawPageId) {
     return { status: "error", detail: "No pageId input was provided." };
   }
+  const normalizedPage = normalizeSinglePageId(rawPageId);
+  if (!normalizedPage.ok) return { status: "error", detail: normalizedPage.detail };
+  const pageId = normalizedPage.pageId;
   const res = await api
     .asUser()
     .requestConfluence(route`/wiki/api/v2/pages/${pageId}?body-format=storage`);
@@ -124,6 +171,7 @@ export async function fetchConfluencePage(payload) {
     id: page.id,
     title: page.title,
     spaceId: page.spaceId ?? null,
+    pageStatus: page.status ?? null,
     version: page.version?.number ?? null,
     bodyText: bodyText.slice(0, 3000),
   };
@@ -136,15 +184,18 @@ export async function fetchConfluencePage(payload) {
 // ---------------------------------------------------------------------------
 export async function createRemediationIssue(payload) {
   logPayload("createRemediationIssue", payload);
-  const projectKey = pickInput(payload, "projectKey");
+  const rawProjectKey = pickInput(payload, "projectKey");
   const summary = pickInput(payload, "summary");
   const description = pickInput(payload, "description") || "";
-  if (!projectKey || !summary) {
+  if (!rawProjectKey || !summary) {
     return {
       status: "error",
       detail: "projectKey and summary inputs are required.",
     };
   }
+  const normalizedProject = normalizeProjectKeyInput(rawProjectKey);
+  if (!normalizedProject.ok) return { status: "error", detail: normalizedProject.detail };
+  const projectKey = normalizedProject.projectKey;
 
   // Finding-bound creation (design §11): when runId + findingId +
   // approvalToken are supplied, the token must exist under that run, be
@@ -250,7 +301,18 @@ export async function createRemediationIssue(payload) {
 // per site x Atlassian accountId (POC (b): the engine keeps its own
 // registry keys; no keyspace scans).
 // ---------------------------------------------------------------------------
-import { chunkText, buildClaim, runChecks as coreRunChecks, decodeEntities, applyUnknownGate, sha256Hex, findingContentHash, findingStillHolds, assessFindingRecheck, remediationIssueTextHash, summarizeActionPayloadForLog, buildReviewReport, normalizeEntity, scanServiceWindowCandidates } from "./core.js";
+import * as core from "./core.js";
+const {
+  chunkText, buildClaim, runChecks: coreRunChecks, decodeEntities,
+  applyUnknownGate, sha256Hex, findingContentHash, findingStillHolds,
+  assessFindingRecheck, remediationIssueTextHash,
+  summarizeActionPayloadForLog, buildReviewReport, normalizeEntity,
+  scanServiceWindowCandidates,
+} = core;
+// scanLegCandidates is landing in core.js separately; typeof-guard it so
+// this file loads and falls back to the service-window scanner until then.
+const scanLegCandidates =
+  typeof core.scanLegCandidates === "function" ? core.scanLegCandidates : null;
 import {
   MAX_SCOPE_DOCUMENTS,
   SCOPE_SEARCH_PAGE_SIZE,
@@ -265,8 +327,11 @@ import {
   parseConfluenceSearchPage,
   parseJiraSearchPage,
   parseJsonArrayInput,
-  validateExplicitScopeIds,
   uniqueStrings,
+  normalizeScopeInputs,
+  recordScopeIntegrity,
+  deriveDocStatus,
+  mergeServerScanCandidates,
 } from "./scope.js";
 
 function ctxOf(payload) {
@@ -508,7 +573,7 @@ export async function startReviewRun(payload) {
     runId, label, accountId, cloudId,
     createdAt: new Date().toISOString(),
     docIds: [], failures: [], rejectedClaims: [], duplicateClaims: 0,
-    expectedDocIds: [], expectedDocuments: [], scopeFailures: [],
+    expectedDocIds: [], expectedDocuments: [], scopeFailures: [], scopeIntegrity: null,
   };
   await kvs.set(`${runPrefix(payload)}:run:${runId}`, run);
   await updateRunIndex(payload, {
@@ -526,6 +591,8 @@ function docSummary(doc) {
     ref: doc.ref,
     title: doc.title,
     version: doc.version,
+    docStatus: doc.docStatus || "current",
+    docStatusSource: doc.docStatusSource || "unknown-default-current",
     chunks: doc.chunks.length,
     bodyChars: doc.text.length,
     chunkChars: doc.chunks.reduce((n, c) => n + c.text.length, 0),
@@ -569,6 +636,7 @@ async function fetchConfluenceDoc(client, pageId) {
   const page = await res.json();
   const { text, chunks } = chunkHtml(page.body?.storage?.value || "");
   const docVersion = (text.match(/Version:\s*(v[\d.]+)/i) || [])[1];
+  const currency = deriveDocStatus({ kind: "page", page, text });
   return {
     ok: true,
     doc: {
@@ -577,7 +645,7 @@ async function fetchConfluenceDoc(client, pageId) {
       ref: String(page.id),
       title: page.title,
       version: docVersion || (page.version?.number ? `page v${page.version.number}` : null),
-      docStatus: "current",
+      ...currency,
       text,
       chunks,
     },
@@ -591,10 +659,13 @@ export async function ingestConfluencePage(payload) {
 async function ingestConfluencePageImpl(client, payload) {
   logPayload("ingestConfluencePage", payload);
   const runId = pickInput(payload, "runId");
-  const pageId = pickInput(payload, "pageId");
+  const rawPageId = pickInput(payload, "pageId");
   const run = await loadRun(payload, runId);
   if (!run) return { status: "error", detail: `Unknown run ${runId}. Start a run first.` };
-  if (!pageId) return { status: "error", detail: "No pageId input was provided." };
+  if (!rawPageId) return { status: "error", detail: "No pageId input was provided." };
+  const normalizedPage = normalizeSinglePageId(rawPageId);
+  if (!normalizedPage.ok) return { status: "error", detail: normalizedPage.detail };
+  const pageId = normalizedPage.pageId;
   const fetched = await fetchConfluenceDoc(client, pageId);
   if (!fetched.ok) {
     recordIngestFailure(run, fetched.failure);
@@ -624,6 +695,7 @@ async function fetchJiraDoc(client, issueKey) {
     desc ? `Description: ${desc}` : "",
   ].filter(Boolean).join("\n");
   const chunks = chunkText(text);
+  const currency = deriveDocStatus({ kind: "issue", issue, text });
   return {
     ok: true,
     doc: {
@@ -632,7 +704,7 @@ async function fetchJiraDoc(client, issueKey) {
       ref: issue.key,
       title: `${issue.key} — ${issue.fields?.summary ?? ""}`,
       version: null,
-      docStatus: "current",
+      ...currency,
       text,
       chunks,
     },
@@ -646,10 +718,13 @@ export async function ingestJiraIssue(payload) {
 async function ingestJiraIssueImpl(client, payload) {
   logPayload("ingestJiraIssue", payload);
   const runId = pickInput(payload, "runId");
-  const issueKey = pickInput(payload, "issueKey");
+  const rawIssueKey = pickInput(payload, "issueKey");
   const run = await loadRun(payload, runId);
   if (!run) return { status: "error", detail: `Unknown run ${runId}. Start a run first.` };
-  if (!issueKey) return { status: "error", detail: "No issueKey input was provided." };
+  if (!rawIssueKey) return { status: "error", detail: "No issueKey input was provided." };
+  const normalizedIssue = normalizeSingleIssueKey(rawIssueKey);
+  if (!normalizedIssue.ok) return { status: "error", detail: normalizedIssue.detail };
+  const issueKey = normalizedIssue.issueKey;
   const fetched = await fetchJiraDoc(client, issueKey);
   if (!fetched.ok) {
     recordIngestFailure(run, fetched.failure);
@@ -775,40 +850,48 @@ async function discoverJiraScope(client, projectKey, summaryPrefix) {
 export async function ingestScope(payload) {
   logPayload("ingestScope", payload);
   const runId = pickInput(payload, "runId");
-  const spaceKey = pickInput(payload, "spaceKey");
-  const projectKey = pickInput(payload, "projectKey");
   const pageTitlePrefix = pickInput(payload, "pageTitlePrefix") || "";
   const issueSummaryPrefix = pickInput(payload, "issueSummaryPrefix") || "";
   const run = await loadRun(payload, runId);
   if (!run) return { status: "error", detail: `Unknown run ${runId}. Start a run first.` };
 
-  const pageIds = parseJsonArrayInput(pickInput(payload, "pageIdsJson"), "pageIdsJson");
-  if (!pageIds.ok) return { status: "error", detail: pageIds.detail };
-  const issueKeys = parseJsonArrayInput(pickInput(payload, "issueKeysJson"), "issueKeysJson");
-  if (!issueKeys.ok) return { status: "error", detail: issueKeys.detail };
-  const explicit = validateExplicitScopeIds(pageIds.values, issueKeys.values);
-  if (!explicit.ok) return { status: "error", detail: explicit.detail };
-  if (!spaceKey && !projectKey && !pageIds.values.length && !issueKeys.values.length) {
+  // One normalization gate for every selector/explicit input: an
+  // issue-shaped projectKey ("PTP-3", "Jira issue PTP-3") becomes that
+  // explicit issue only, a numeric spaceKey becomes that explicit page
+  // only, and project-shaped issueKeysJson entries are rejected with the
+  // reason. Corrections are returned to the caller, never silent.
+  const normalized = normalizeScopeInputs({
+    spaceKey: pickInput(payload, "spaceKey"),
+    projectKey: pickInput(payload, "projectKey"),
+    pageIdsJson: pickInput(payload, "pageIdsJson"),
+    issueKeysJson: pickInput(payload, "issueKeysJson"),
+  });
+  if (!normalized.ok) return { status: "error", detail: normalized.detail, corrections: normalized.corrections || [] };
+  const { spaceKey, projectKey } = normalized;
+  if (!normalized.hasSelector && !normalized.hasExplicit) {
     return {
       status: "error",
       detail: "ingest-scope needs spaceKey, projectKey, pageIdsJson, or issueKeysJson.",
     };
   }
+  const priorExpectedDocIds = [...(run.expectedDocIds || [])];
 
   const client = api.asUser();
   const discovered = [];
+  const selectorDiscovered = [];
   const scopeFailures = [];
 
-  for (const pageId of explicit.pageIds) {
+  for (const pageId of normalized.pageIds) {
     discovered.push({ docId: `page-${pageId}`, kind: "page", ref: pageId, title: null });
   }
-  for (const issueKey of explicit.issueKeys) {
+  for (const issueKey of normalized.issueKeys) {
     discovered.push({ docId: `issue-${issueKey}`, kind: "issue", ref: issueKey, title: null });
   }
 
   if (spaceKey) {
     const found = await discoverConfluenceScope(client, spaceKey, pageTitlePrefix);
     discovered.push(...found.documents);
+    selectorDiscovered.push(...found.documents);
     scopeFailures.push(...found.failures);
     if (!found.documents.length && !found.failures.length) {
       scopeFailures.push({
@@ -822,6 +905,7 @@ export async function ingestScope(payload) {
   if (projectKey) {
     const found = await discoverJiraScope(client, projectKey, issueSummaryPrefix);
     discovered.push(...found.documents);
+    selectorDiscovered.push(...found.documents);
     scopeFailures.push(...found.failures);
     if (!found.documents.length && !found.failures.length) {
       scopeFailures.push({
@@ -854,6 +938,14 @@ export async function ingestScope(payload) {
     scopeFailures,
     attemptedScopeSelectors
   );
+  // Integrity accounting before bodies are read: selector discovery that
+  // expands beyond explicit ids / the previously recorded expectation is
+  // persisted now, so coverage names it even if this action is cut short.
+  run.scopeIntegrity = recordScopeIntegrity(run.scopeIntegrity, {
+    explicitDocIds: normalized.explicitDocIds,
+    selectorDiscoveredDocIds: selectorDiscovered.map((d) => d.docId),
+    priorExpectedDocIds,
+  });
   // Persist the expected scope before reading bodies: if this action is
   // interrupted, coverage still knows what should have been read.
   await saveRun(payload, run);
@@ -900,20 +992,36 @@ export async function ingestScope(payload) {
     ingestedDocIds: run.docIds,
     failures: run.failures,
     scopeFailures: run.scopeFailures,
+    scopeIntegrity: run.scopeIntegrity,
   });
-  const partial = failures.length > 0 || (run.scopeFailures || []).length > 0;
+  const integrityReasons = assessment.coverageReasons.filter(
+    (r) => r === "selector_expanded_scope" || r === "scope_mismatch"
+  );
+  const partial =
+    failures.length > 0 || (run.scopeFailures || []).length > 0 || integrityReasons.length > 0;
+  const correctionNote = normalized.corrections.length
+    ? ` Scope input corrected: ${normalized.corrections.map((c) => c.detail).join(" ")}`
+    : "";
   return {
     status: partial ? "partial" : "ok",
     runId,
+    corrections: normalized.corrections,
+    explicitDocIds: assessment.explicitDocIds,
+    selectorDiscoveredCount: assessment.selectorDiscoveredCount,
+    selectorDiscoveredDocIds: assessment.selectorDiscoveredDocIds,
+    expandedDocIds: assessment.expandedDocIds,
+    coverageReasons: assessment.coverageReasons,
+    integrityDetails: assessment.integrityDetails,
     expectedDocIds: run.expectedDocIds,
     expectedDocuments: run.expectedDocuments,
     documents,
     failures,
     scopeFailures: run.scopeFailures || [],
     missingExpectedDocuments: assessment.missingExpectedDocuments,
-    detail: partial
-      ? "Scope ingest finished with failures. The review is incomplete until every expected document is read; missing and failed documents are named in this result and in coverage."
-      : `Ingested ${documents.length} expected document(s) in one action.`,
+    detail:
+      (partial
+        ? "Scope ingest finished incomplete. Missing, failed, and selector-expanded documents are named in this result and in coverage; do not treat the review as complete."
+        : `Ingested ${documents.length} expected document(s) in one action.`) + correctionNote,
   };
 }
 
@@ -924,7 +1032,12 @@ export async function getRunChunks(payload) {
   if (!run) return { status: "error", detail: `Unknown run ${runId}.` };
   const doc = await kvs.get(`${runPrefix(payload)}:run:${runId}:doc:${docId}`);
   if (!doc) return { status: "error", detail: `Document ${docId} is not part of run ${runId}.` };
-  return { status: "ok", docId, title: doc.title, version: doc.version, chunks: doc.chunks };
+  return {
+    status: "ok", docId, title: doc.title, version: doc.version,
+    docStatus: doc.docStatus || "current",
+    docStatusSource: doc.docStatusSource || "unknown-default-current",
+    chunks: doc.chunks,
+  };
 }
 
 export async function getRunChunksBatch(payload) {
@@ -944,7 +1057,12 @@ export async function getRunChunksBatch(payload) {
       missingDocIds.push(docId);
       continue;
     }
-    documents.push({ docId, title: doc.title, version: doc.version, chunks: doc.chunks });
+    documents.push({
+      docId, title: doc.title, version: doc.version,
+      docStatus: doc.docStatus || "current",
+      docStatusSource: doc.docStatusSource || "unknown-default-current",
+      chunks: doc.chunks,
+    });
   }
   return {
     status: missingDocIds.length ? "partial" : "ok",
@@ -1185,28 +1303,36 @@ export async function runChecks(payload) {
   const fullDocs = [];
   for (const docId of run.docIds) {
     const doc = await kvs.get(`${prefix}:run:${runId}:doc:${docId}`);
-    if (doc) { docs.push({ docId, title: doc.title, version: doc.version ?? null, claims: 0 }); fullDocs.push({ docId, ...doc }); }
-  }
-  // Deterministic safety net: contracted-hours / call-out sentences the
-  // extractor dropped become server-scanned claims through the same
-  // verbatim quote gate, so a missed leg cannot silently degrade an
-  // evidence gap. Deduped against submitted quotes.
-  let scanned = 0;
-  for (const doc of fullDocs) {
-    for (const cand of scanServiceWindowCandidates(doc.text)) {
-      if (claims.some((c) => c.docId === doc.docId && c.quote === cand.quote)) continue;
-      const r = buildClaim(
-        { docId: doc.docId, title: doc.title, version: doc.version, text: doc.text },
-        { ...cand, claimId: `S-${claims.length + 1}` }
-      );
-      if (!r.ok) continue;
-      r.claim.docStatus = doc.docStatus || "current";
-      r.claim.source = "server-scan";
-      claims.push(r.claim);
-      scanned += 1;
+    if (doc) {
+      docs.push({
+        docId, title: doc.title, version: doc.version ?? null, claims: 0,
+        docStatus: doc.docStatus || "current",
+        docStatusSource: doc.docStatusSource || "unknown-default-current",
+      });
+      fullDocs.push({ docId, ...doc });
     }
   }
-  if (scanned) await kvs.set(`${prefix}:run:${runId}:claims`, claims);
+  // Deterministic safety net over EVERY ingested document: scanner
+  // candidates for legs the extractor dropped become server-scanned
+  // claims through the same verbatim quote gate, merged with model
+  // claims and deduped by docId + normalized quote, source marked
+  // "server-scan". scanLegCandidates (landing in core.js) is preferred
+  // when present; the service-window scanner always runs as the fallback
+  // safety net, and dedupe absorbs any overlap between them.
+  const scanners = [
+    ...(scanLegCandidates ? [scanLegCandidates] : []),
+    scanServiceWindowCandidates,
+  ];
+  const scanMerge = mergeServerScanCandidates({
+    docs: fullDocs,
+    claims,
+    scanners,
+    buildClaimFn: buildClaim,
+  });
+  if (scanMerge.added.length) {
+    claims.push(...scanMerge.added);
+    await kvs.set(`${prefix}:run:${runId}:claims`, claims);
+  }
   for (const d of docs) d.claims = claims.filter((c) => c.docId === d.docId).length;
   const gated = applyUnknownGate(coreRunChecks(claims), claims);
   const cards = evidenceCards(claims, gated.findings);
@@ -1217,7 +1343,10 @@ export async function runChecks(payload) {
     ingestedDocIds: docs.map((d) => d.docId),
     failures: run.failures || [],
     scopeFailures: run.scopeFailures || [],
+    scopeIntegrity: run.scopeIntegrity || null,
   });
+  const nonCurrentDocuments = docs.filter((d) => d.docStatus !== "current");
+  const usableClaims = claims.filter((c) => c.docStatus === "current" || !c.docStatus);
   const coverageReasons = [...expectedScope.coverageReasons];
   // A review that read nothing, accepted nothing, or had claims rejected
   // by the quote gate is never "complete": reporting no contradiction on
@@ -1228,6 +1357,11 @@ export async function runChecks(payload) {
   if ((run.failures || []).length) coverageReasons.push("failed_document_reads");
   if (gated.gateFired) coverageReasons.push("unknown_share_above_threshold");
   if (documentsWithNoClaims.length) coverageReasons.push("documents_with_no_accepted_claims");
+  // Claims that exist only on superseded/archived documents check
+  // nothing: that is incomplete, not a clean review.
+  if (docs.length > 0 && claims.length > 0 && usableClaims.length === 0) {
+    coverageReasons.push("no_current_document_claims");
+  }
   const coverageStatus = coverageReasons.length ? "incomplete" : "complete";
   const coverageBlock = {
     documents: docs,
@@ -1245,6 +1379,20 @@ export async function runChecks(payload) {
     ingestedExpectedCount: expectedScope.ingestedExpectedCount,
     missingExpectedDocuments: expectedScope.missingExpectedDocuments,
     scopeFailures: run.scopeFailures || [],
+    explicitDocIds: expectedScope.explicitDocIds,
+    selectorDiscoveredCount: expectedScope.selectorDiscoveredCount,
+    selectorDiscoveredDocIds: expectedScope.selectorDiscoveredDocIds,
+    expandedDocIds: expectedScope.expandedDocIds,
+    unexpectedIngestedDocIds: expectedScope.unexpectedIngestedDocIds,
+    integrityDetails: expectedScope.integrityDetails,
+    nonCurrentDocuments,
+    serverScan: {
+      scanner: scanLegCandidates ? "scanLegCandidates+scanServiceWindowCandidates" : "scanServiceWindowCandidates",
+      candidates: scanMerge.candidates,
+      added: scanMerge.added.length,
+      duplicates: scanMerge.duplicates,
+      rejected: scanMerge.rejected,
+    },
     documentsWithNoClaims,
     rejectedClaims: (run.rejectedClaims || []).length,
     duplicateClaims: run.duplicateClaims || 0,
@@ -1275,7 +1423,7 @@ export async function runChecks(payload) {
         failures: run.failures || [],
         findings: cards,
       }),
-      expectedScope
+      { ...expectedScope, nonCurrentDocuments }
     ),
   };
 }
@@ -1313,11 +1461,18 @@ export async function getRunFindings(payload) {
     ingestedDocIds: (storedCoverage?.documents || []).map((d) => d.docId),
     failures: run.failures || [],
     scopeFailures: run.scopeFailures || storedCoverage?.scopeFailures || [],
+    scopeIntegrity: run.scopeIntegrity || {
+      explicitDocIds: storedCoverage?.explicitDocIds || [],
+      selectorDiscoveredDocIds: storedCoverage?.selectorDiscoveredDocIds || [],
+      expandedDocIds: storedCoverage?.expandedDocIds || [],
+      details: storedCoverage?.integrityDetails || [],
+    },
   });
   const coverageStatus =
     (storedCoverage.coverageReasons || []).length > 0 ||
     (run.failures || []).length > 0 ||
     (run.scopeFailures || []).length > 0 ||
+    expectedScope.coverageReasons.length > 0 ||
     expectedScope.missingExpectedDocuments.length > 0 ||
     (storedCoverage?.coverageReasons || []).length > 0 ||
     storedCoverage?.unknownGateFired ||
@@ -1331,6 +1486,9 @@ export async function getRunFindings(payload) {
     scopeFailures: run.scopeFailures || [],
     expectedDocIds: expectedScope.expectedDocIds,
     missingExpectedDocuments: expectedScope.missingExpectedDocuments,
+    selectorDiscoveredCount: expectedScope.selectorDiscoveredCount,
+    expandedDocIds: expectedScope.expandedDocIds,
+    integrityDetails: expectedScope.integrityDetails,
     totalClaims: claims.length,
     coverage: storedCoverage || null,
     documents: run.docIds,
@@ -1342,7 +1500,7 @@ export async function getRunFindings(payload) {
         failures: run.failures || [],
         findings: cards,
       }),
-      expectedScope
+      { ...expectedScope, nonCurrentDocuments: storedCoverage?.nonCurrentDocuments || [] }
     ),
   };
 }
@@ -1359,15 +1517,18 @@ export async function issueApprovalToken(payload) {
   logPayload("issueApprovalToken", payload);
   const runId = pickInput(payload, "runId");
   const findingId = pickInput(payload, "findingId");
-  const projectKey = pickInput(payload, "projectKey");
+  const rawProjectKey = pickInput(payload, "projectKey");
   const summary = pickInput(payload, "summary");
   const description = pickInput(payload, "description") || "";
-  if (!projectKey || !summary) {
+  if (!rawProjectKey || !summary) {
     return {
       status: "error",
       detail: "projectKey and summary are required so the approval token can bind the exact remediation issue text the user approved.",
     };
   }
+  const normalizedProject = normalizeProjectKeyInput(rawProjectKey);
+  if (!normalizedProject.ok) return { status: "error", detail: normalizedProject.detail };
+  const projectKey = normalizedProject.projectKey;
   const run = await loadRun(payload, runId);
   if (!run) return { status: "error", detail: `Unknown run ${runId}.` };
   const prefix = runPrefix(payload);
@@ -1420,6 +1581,9 @@ export async function recheckFinding(payload) {
   if ((freshCoverage?.coverageReasons || []).includes("no_accepted_claims")) recheckProblems.push("the fresh review accepted no claims");
   if ((freshCoverage?.missingExpectedDocuments || []).length) recheckProblems.push(`the fresh review is missing expected documents: ${freshCoverage.missingExpectedDocuments.map((d) => d.title || d.docId).join(", ")}`);
   if ((recheckRun.scopeFailures || []).length || (freshCoverage?.scopeFailures || []).length) recheckProblems.push("the fresh review scope discovery was incomplete");
+  if ((freshCoverage?.coverageReasons || []).includes("selector_expanded_scope")) recheckProblems.push("the fresh review scope was expanded by a selector beyond the named documents (selector_expanded_scope)");
+  if ((freshCoverage?.coverageReasons || []).includes("scope_mismatch")) recheckProblems.push("the fresh review ingested documents outside its expected scope (scope_mismatch)");
+  if ((freshCoverage?.coverageReasons || []).includes("no_current_document_claims")) recheckProblems.push("the fresh review has claims only on non-current documents");
   if (missingDocs.length) recheckProblems.push(`the fresh review does not cover the original documents: ${missingDocs.join(", ")}`);
   if (recheckProblems.length) {
     const state = {
@@ -1503,11 +1667,17 @@ export async function getFindingState(payload) {
 // ---------------------------------------------------------------------------
 export async function seedDemoData(payload) {
   logPayload("seedDemoData", payload);
-  const spaceKey = pickInput(payload, "spaceKey");
-  const projectKey = pickInput(payload, "projectKey");
-  if (!spaceKey || !projectKey) {
+  const rawSpaceKey = pickInput(payload, "spaceKey");
+  const rawProjectKey = pickInput(payload, "projectKey");
+  if (!rawSpaceKey || !rawProjectKey) {
     return { status: "error", detail: "seed-demo-data needs spaceKey and projectKey inputs." };
   }
+  const normalizedSpace = normalizeSpaceKeyInput(rawSpaceKey);
+  if (!normalizedSpace.ok) return { status: "error", detail: normalizedSpace.detail };
+  const normalizedProject = normalizeProjectKeyInput(rawProjectKey);
+  if (!normalizedProject.ok) return { status: "error", detail: normalizedProject.detail };
+  const spaceKey = normalizedSpace.spaceKey;
+  const projectKey = normalizedProject.projectKey;
   const conf = api.asUser();
   const spaceRes = await conf.requestConfluence(route`/wiki/api/v2/spaces?keys=${spaceKey}`);
   if (!spaceRes.ok) {

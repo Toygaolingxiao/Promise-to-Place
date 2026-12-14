@@ -1,16 +1,32 @@
 // Promise to Place — read-only evidence board.
+//
 // Renders the invoking user's own review runs: verdict first, then
 // findings grouped by type, each with its verbatim evidence and
-// closure state. No scores, no verdicts — the board shows what the
-// documents say and where they disagree; humans decide the fix.
-// Layout: left rail (title, numbered run list, coverage summary) +
-// editorial main column. Colour is semantic only.
-// UI chrome is localized (EN / 日本語); server finding text and
-// verbatim quotes stay exactly as returned from the sources.
-import { invoke } from "@forge/bridge";
+// closure state. No scores, no safe/compliant language — the board
+// shows what the documents say and where they disagree; humans
+// decide the fix. Layout: left rail (title, numbered run list,
+// coverage summary) + editorial main column; at <=920px the rail
+// becomes a top bar. Colour is semantic only (see styles.css):
+// vermillion = confirmed conflict, amber = evidence gap /
+// incomplete, slate = needs human judgement, green = the complete
+// dot and nothing else. UI chrome is localized (EN / 日本語);
+// server finding text and verbatim quotes stay exactly as returned.
+//
+// Structure:
+//   1. Strings / i18n        4. Domain classification
+//   2. Format helpers        5. Components (verdict, coverage,
+//   3. SVG text measure/wrap    figures, evidence, empty, rail)
+//   6. State, render, bootstrap (DOM-guarded; pure helpers and
+//      render functions above are importable under node for tests)
+//
+// Data contract (unchanged): dashboard payload { runs: [...] };
+// each run carries runId, label, lastCheckedAt, coverageStatus,
+// findings[], coverage{}, failures[]. Finding/coverage fields are
+// consumed exactly as before this refactor.
 
-const app = document.getElementById("app");
-
+// ------------------------------------------------------------------
+// 1. Strings / i18n — every key exists in both languages (tested).
+// ------------------------------------------------------------------
 const STRINGS = {
   en: {
     eyebrow: "Consistency review",
@@ -20,9 +36,7 @@ const STRINGS = {
     coverage: "Coverage",
     complete: "Complete",
     incomplete: "Incomplete",
-    ledePending: "Review started — checks have not run yet.",
     ledePendingLine: "Ask the agent to finish ingesting the documents and run the checks, then reload this page.",
-    ledeComplete: "Complete — every named document was read.",
     ledeIncomplete: "Incomplete — do not treat this as evidence that no conflict exists.",
     coverageLine: (read, attempted, claims, unknown, pct) =>
       `${read} of ${attempted} documents read · ${claims} accepted claims · ${unknown} unknown (${pct}%)`,
@@ -64,6 +78,7 @@ const STRINGS = {
     },
     overlap: "Overlap",
     timeline: "Timeline",
+    doors: "Doors",
     evidence: "Evidence — verbatim from the sources",
     missing: "Missing evidence",
     remediation: (key) => `Remediation ${key}`,
@@ -78,10 +93,10 @@ const STRINGS = {
       "Ask it to run a consistency review of the seeded pages and issues.",
       "Come back here — coverage, findings, verbatim evidence and closure state will be on this board.",
     ],
+    emptyProductNoteLabel: "Ran it in the other product?",
     emptyProductNote: "Runs are stored per product: a review you run from Jira appears on the Jira board, and a review you run from Confluence appears on the Confluence board. If you ran the review in the other product, open the Promise to Place board there — this board cannot see the other product's runs.",
     emptyNote: "Every task can be done and the plan can still not hold together. This board is where the disagreements between documents are laid out with their evidence.",
     verdictLabel: "Verdict",
-    verdictConfirmed: (n) => `${n} confirmed ${n === 1 ? "conflict" : "conflicts"}`,
     verdictParts: {
       confirmed_conflict: (n) => `${n} confirmed ${n === 1 ? "conflict" : "conflicts"}`,
       evidence_gap: (n) => `${n} evidence ${n === 1 ? "gap" : "gaps"}`,
@@ -92,31 +107,12 @@ const STRINGS = {
     verdictMore: (n) => `+${n} more below`,
     verdictNone: "No confirmed conflict reported",
     verdictPending: "Review not checked yet",
-    countLabels: {
-      confirmed_conflict: "confirmed",
-      evidence_gap: "evidence gaps",
-      needs_human: "needs human",
-      unknown: "unknown",
-    },
     documentsRead: "Documents read",
     docClaims: (n) => `${n} ${n === 1 ? "claim" : "claims"}`,
-    next: "Next",
-    nextActions: {
-      open: "Approve remediation in Rovo Chat to create the work order.",
-      pending_close: "Confirm the close in Rovo Chat — the contradiction no longer reproduces.",
-      needs_recheck: "A source changed. Run a fresh review, then re-check this finding.",
-      closed: (date) => (date ? `Closed ${date}.` : "Closed."),
-    },
     downgradeLabel: "Downgraded",
     downgradeUnknownGate: "Downgraded from a confirmed conflict: too many extracted items could not be classified from their quotes (unknown share above threshold), so this overlap is reported as unconfirmed.",
-    evidenceRoles: {
-      promise: "Promise",
-      conflicting: "Conflicting use",
-      rule: "Rule / booking",
-      gap: "Gap evidence",
-    },
-    moreEvidence: (n) => `Show ${n} more ${n === 1 ? "quote" : "quotes"}`,
     refresh: "Refresh",
+    retry: "Retry",
     copyPrompt: "Copy prompt",
     copied: "Copied",
     copyFailed: "Copy failed — select the text and copy it manually.",
@@ -166,10 +162,10 @@ const STRINGS = {
     nextNoFindings: "Try the rain-plan scope next — a different shape of problem, checked the same way.",
     nextEmpty: "Send the demo review prompt in Rovo Chat — about two minutes to the first finding.",
     nextEmptyPath: "Board path: Jira or Confluence top bar → Apps → Promise to Place. Runs stay in the product they were run from.",
-    retry: "Retry",
-    refresh: "Refresh",
     unknownGateTick: "20% gate",
     coverageTicks: (read, attempted) => `${read}/${attempted} documents`,
+    tickCaption: (read, attempted, claims, pct) =>
+      `${read}/${attempted} documents · ${claims} claims · ${pct}% unknown`,
     footer: "Read-only. Findings close only when a fresh review of the edited sources no longer reproduces the contradiction and a human confirms — a Done issue never closes a finding by itself.",
     errorTitle: "Your runs could not be loaded.",
   },
@@ -181,9 +177,7 @@ const STRINGS = {
     coverage: "照合範囲",
     complete: "照合完了",
     incomplete: "照合未完了",
-    ledePending: "レビュー開始済み — 照合はまだ実行されていません。",
     ledePendingLine: "エージェントに文書の取り込みと照合の実行を依頼し、このページを再読み込みしてください。",
-    ledeComplete: "照合完了 — 指定された文書はすべて読み取りました。",
     ledeIncomplete: "照合未完了 — 矛盾がないことの根拠にはなりません。",
     coverageLine: (read, attempted, claims, unknown, pct) =>
       `文書 ${attempted} 件中 ${read} 件を読み取り · 採用された主張 ${claims} 件 · 分類不明 ${unknown} 件（${pct}%）`,
@@ -225,6 +219,7 @@ const STRINGS = {
     },
     overlap: "重なり",
     timeline: "時間帯",
+    doors: "開場",
     evidence: "原文の証拠 — 出典文書からの逐語引用",
     missing: "不足している根拠",
     remediation: (key) => `対応課題 ${key}`,
@@ -239,10 +234,10 @@ const STRINGS = {
       "投入したページと課題について、整合性レビューを実行するよう依頼します。",
       "このページに戻ると、照合範囲、指摘事項、原文の証拠、クローズ状態が表示されます。",
     ],
+    emptyProductNoteLabel: "もう一方の製品で実行しましたか？",
     emptyProductNote: "レビュー実行は製品ごとに保存されます。Jira から実行したレビューは Jira のボードに、Confluence から実行したレビューは Confluence のボードに表示されます。もう一方の製品で実行した場合は、そちらの Promise to Place ボードを開いてください。このボードからは他製品の実行は見えません。",
     emptyNote: "すべてのタスクが完了していても、計画全体が成り立つとは限りません。このボードでは、文書同士の食い違いを証拠とともに並べます。",
     verdictLabel: "判定",
-    verdictConfirmed: (n) => `確認済みの矛盾 ${n} 件`,
     verdictParts: {
       confirmed_conflict: (n) => `確認済みの矛盾 ${n} 件`,
       evidence_gap: (n) => `根拠の欠落 ${n} 件`,
@@ -253,31 +248,12 @@ const STRINGS = {
     verdictMore: (n) => `他 ${n} 件は下記`,
     verdictNone: "確認済みの矛盾は報告されていません",
     verdictPending: "レビューはまだ照合されていません",
-    countLabels: {
-      confirmed_conflict: "確認済み",
-      evidence_gap: "根拠の欠落",
-      needs_human: "人の判断が必要",
-      unknown: "未判定",
-    },
     documentsRead: "読み取った文書",
     docClaims: (n) => `主張 ${n} 件`,
-    next: "次の対応",
-    nextActions: {
-      open: "Rovo Chat で対応を承認し、作業課題を作成してください。",
-      pending_close: "Rovo Chat でクローズを確認してください — 矛盾は再現しなくなっています。",
-      needs_recheck: "出典が変更されました。新たにレビューを実行し、この指摘を再照合してください。",
-      closed: (date) => (date ? `${date} にクローズ済み。` : "クローズ済み。"),
-    },
     downgradeLabel: "格下げ",
     downgradeUnknownGate: "確認済みの矛盾から格下げされています。引用から分類できない項目が多すぎる（分類不明の割合が閾値超過）ため、この重なりは未確認として報告されます。",
-    evidenceRoles: {
-      promise: "公表内容",
-      conflicting: "競合する利用",
-      rule: "規則 / 予約",
-      gap: "欠落の根拠",
-    },
-    moreEvidence: (n) => `引用をあと ${n} 件表示`,
     refresh: "再読み込み",
+    retry: "再試行",
     copyPrompt: "プロンプトをコピー",
     copied: "コピーしました",
     copyFailed: "コピーできませんでした — テキストを選択して手動でコピーしてください。",
@@ -327,10 +303,10 @@ const STRINGS = {
     nextNoFindings: "次に雨天代替案の範囲も試してください。別の形の問題を同じ方法で照合します。",
     nextEmpty: "Rovo Chat でデモレビューのプロンプトを送ってください。最初の指摘まで約2分です。",
     nextEmptyPath: "ボードの場所：Jira または Confluence 上部バー → Apps → Promise to Place。実行結果は実行した製品側に残ります。",
-    retry: "再試行",
-    refresh: "再読み込み",
     unknownGateTick: "20% の基準",
     coverageTicks: (read, attempted) => `文書 ${read}/${attempted} 件`,
+    tickCaption: (read, attempted, claims, pct) =>
+      `文書 ${read}/${attempted} 件 · 主張 ${claims} 件 · 分類不明 ${pct}%`,
     footer: "読み取り専用です。指摘事項は、修正後の出典を新たにレビューして矛盾が再現しなくなり、人が確認した場合にのみクローズします。課題が完了になっても、それだけでクローズすることはありません。",
     errorTitle: "レビュー実行を読み取れませんでした。",
   },
@@ -345,13 +321,17 @@ const DEMO_PROMPT =
   "tell me when the evidence board is ready to open.";
 
 function initialLang() {
+  if (typeof window === "undefined") return "en";
   try {
     const saved = window.localStorage.getItem("ptp-lang");
     if (saved === "en" || saved === "ja") return saved;
   } catch (e) { /* storage unavailable; fall through */ }
-  return (navigator.language || "").toLowerCase().startsWith("ja") ? "ja" : "en";
+  const nav = typeof navigator !== "undefined" ? navigator.language || "" : "";
+  return nav.toLowerCase().startsWith("ja") ? "ja" : "en";
 }
 let lang = initialLang();
+function setLang(next) { if (next === "en" || next === "ja") lang = next; }
+function getLang() { return lang; }
 function t(key, ...args) {
   const v = STRINGS[lang][key] ?? STRINGS.en[key] ?? key;
   return typeof v === "function" ? v(...args) : v;
@@ -360,21 +340,55 @@ function tMap(map, key) {
   return (STRINGS[lang][map] || {})[key] || (STRINGS.en[map] || {})[key] || key;
 }
 
+// ------------------------------------------------------------------
+// 2. Format helpers — pure, node-testable.
+// ------------------------------------------------------------------
 function esc(s) {
   return String(s ?? "")
     .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
 }
-function fmtDate(iso) {
+function pad2(n) { return String(n).padStart(2, "0"); }
+function fmtMin(min) { return `${pad2(Math.floor(min / 60))}:${pad2(min % 60)}`; }
+
+// Compact run-rail date: "14 Dec 23:28" / "12月14日 23:28", with the
+// year only when it is not the current year. Never a raw locale
+// string with seconds. `now` is injectable for tests.
+const MONTHS_EN = ["Jan", "Feb", "Mar", "Apr", "May", "Jun",
+  "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+function fmtRunDate(iso, forLang, now) {
   if (!iso) return "";
   const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? iso
-    : d.toLocaleString(lang === "ja" ? "ja-JP" : undefined);
+  if (Number.isNaN(d.getTime())) return String(iso);
+  const ref = now ? new Date(now) : new Date();
+  const time = `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+  const year = d.getFullYear() !== ref.getFullYear() ? `${d.getFullYear()} ` : "";
+  if ((forLang || lang) === "ja") {
+    return `${year}${d.getMonth() + 1}月${d.getDate()}日 ${time}`;
+  }
+  return `${year}${d.getDate()} ${MONTHS_EN[d.getMonth()]} ${time}`;
 }
-function fmtMin(min) {
-  return `${String(Math.floor(min / 60)).padStart(2, "0")}:${String(min % 60).padStart(2, "0")}`;
+
+// THE version label — the single source of truth for every version
+// shown on the board (coverage document list, evidence sources).
+// Server values arrive as: number 3, "3", "v3", "v5.1", "page v2",
+// "Version: v3", or null. All render canonically; a doubled "v"
+// ("vv3", "vpage v2") is impossible by construction.
+function versionLabel(value) {
+  if (value == null) return "";
+  if (typeof value === "number") {
+    return Number.isFinite(value) ? `v${value}` : "";
+  }
+  const s = String(value).trim().replace(/^version\s*:\s*/i, "").trim();
+  if (!s) return "";
+  const page = s.match(/^v*page\s+v*(\d[\w.-]*)$/i);
+  if (page) return `page v${page[1]}`;
+  const prefixed = s.match(/^v+(\d[\w.-]*)$/i);
+  if (prefixed) return `v${prefixed[1]}`;
+  if (/^\d[\w.-]*$/.test(s)) return `v${s}`;
+  return s; // unrecognised label (e.g. "rev 2"): show as given, never prefix
 }
-function pad2(n) { return String(n).padStart(2, "0"); }
+
 // Parse every HH:MM in a window string ("12:30–13:30", "before 15:30", "13:00").
 function parseWindow(value) {
   if (typeof value !== "string") return null;
@@ -385,81 +399,178 @@ function parseWindow(value) {
   return { kind: "interval", start: Math.min(...hits), end: Math.max(...hits) };
 }
 
-// Timeline as one inline SVG: scales deterministically at any iframe
-// width (the CSS-grid version collapsed in the live Forge iframe).
-// Literal hex only — SVG presentation attributes do not resolve var().
-const TL_SEMANTIC = {
-  confirmed_conflict: "#b33a1f",
-  evidence_gap: "#855a14",
-  needs_human: "#5b6470",
-  unknown: "#5b6470",
+// ------------------------------------------------------------------
+// 3. SVG text measure / wrap — the truncation class dies here.
+// Every unbounded SVG label goes through svgText(): it is measured
+// with a deliberately conservative width estimate, wrapped to its
+// column, and shrunk (to a floor) before it is allowed more lines.
+// Lines are never dropped and text is never ellipsised, so a label
+// cannot clip at any iframe width — the figure grows instead.
+// Literal hex only: SVG presentation attributes do not resolve var().
+// ------------------------------------------------------------------
+const FIG = {
+  red: "#b33a1f",      // confirmed conflict only
+  amber: "#855a14",    // evidence gap / incomplete
+  slate: "#5b6470",    // needs human judgement / unknown
+  ink: "#1c1b18",
+  ink2: "#57534a",
+  ink3: "#6f695d",     // 5.1:1 on paper — small text stays readable
+  bar: "#857a63",
+  rule: "#e4ded2",
+  tick: "#c9c0ae",
 };
+const GROUP_SEMANTIC = {
+  confirmed_conflict: FIG.red,
+  evidence_gap: FIG.amber,
+  needs_human: FIG.slate,
+  unknown: FIG.slate,
+};
+const SVG_SANS = "font-family:-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif";
+const SVG_MONO = "font-family:ui-monospace,'SF Mono',Menlo,Consolas,monospace";
 
-// Narrow-width timeline: label + value on their own line above each
-// track, so nothing is hidden behind horizontal scrolling and the
-// overlap segment stays visible at phone / narrow-iframe widths.
-function timelineCompactHtml(finding, rows, overlap, hasOverlap, lo, hi, sem) {
-  const X0 = 8, X1 = 352;
-  const x = (min) => +(X0 + ((min - lo) / (hi - lo)) * (X1 - X0)).toFixed(1);
-  const ROW = 54, TOP = 4;
-  const rowsH = rows.length * ROW;
-  const annotateH = hasOverlap ? 40 : 0;
-  const axisY = TOP + rowsH + annotateH + 6;
-  const H = axisY + 22;
-  const sans = "font-family:-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif";
-  const mono = "font-family:ui-monospace,'SF Mono',Menlo,Consolas,monospace";
-  let svg = "";
-  rows.forEach((r, i) => {
-    const top = TOP + i * ROW;
-    const cy = top + 38;
-    svg += `<text x="${X0}" y="${top + 14}" font-size="11" letter-spacing="1.1" fill="#57534a" style="${sans};text-transform:uppercase">${esc(r.label)}</text>`;
-    svg += `<text x="${X1}" y="${top + 14}" text-anchor="end" font-size="11.5" fill="#57534a" style="${mono}">${esc(r.value)}</text>`;
-    svg += `<line x1="${X0}" y1="${cy}" x2="${X1}" y2="${cy}" stroke="#e4ded2" stroke-width="1"/>`;
-    if (r.parsed.kind === "point") {
-      const px = x(r.parsed.at);
-      svg += `<line x1="${px}" y1="${cy - 9}" x2="${px}" y2="${cy + 9}" stroke="#1c1b18" stroke-width="2"/>`;
-      svg += `<rect x="${px - 3.5}" y="${cy - 14.5}" width="7" height="7" fill="#1c1b18" transform="rotate(45 ${px} ${cy - 11})"/>`;
-    } else {
-      const bx = x(r.parsed.start), bw = Math.max(2, +(x(r.parsed.end) - bx).toFixed(1));
-      svg += `<rect x="${bx}" y="${cy - 4.5}" width="${bw}" height="9" fill="#857a63"/>`;
-      if (hasOverlap) {
-        const os = Math.max(r.parsed.start, overlap.start);
-        const oe = Math.min(r.parsed.end, overlap.end);
-        if (oe > os) {
-          const ox = x(os), ow = Math.max(2, +(x(oe) - ox).toFixed(1));
-          svg += `<rect x="${ox}" y="${cy - 6}" width="${ow}" height="12" fill="${sem}"/>`;
-        }
-      }
-    }
-  });
-  if (hasOverlap) {
-    const by = TOP + rowsH + 4;
-    const ox1 = x(overlap.start), ox2 = x(overlap.end);
-    const mid = Math.min(X1 - 40, Math.max(X0 + 40, (ox1 + ox2) / 2));
-    svg += `<path d="M ${ox1} ${by} L ${ox1} ${by + 7} L ${ox2} ${by + 7} L ${ox2} ${by}" fill="none" stroke="${sem}" stroke-width="1"/>`;
-    svg += `<text x="${mid}" y="${by + 24}" text-anchor="middle" font-size="11.5" fill="${sem}" style="${mono}">${esc(t("overlap"))} ${esc(finding.overlap)}</text>`;
-  }
-  svg += `<line x1="${X0}" y1="${axisY}" x2="${X1}" y2="${axisY}" stroke="#e4ded2" stroke-width="1"/>`;
-  svg += `<text x="${X0}" y="${axisY + 17}" font-size="11" fill="#6f695d" style="${mono}">${fmtMin(lo)}</text>`;
-  svg += `<text x="${X1}" y="${axisY + 17}" text-anchor="end" font-size="11" fill="#6f695d" style="${mono}">${fmtMin(hi)}</text>`;
-  const aria = rows.map((r) => `${r.label} ${r.value}`).join("; ") +
-    (hasOverlap ? `; ${t("overlap")} ${finding.overlap}` : "");
-  return `<div class="sub-block"><p class="sub-label"><span>${esc(t("timeline"))}</span></p>` +
-    `<div class="timeline-wrap"><svg class="timeline-svg" viewBox="0 0 360 ${H}" width="100%" role="img" aria-label="${esc(aria)}">${svg}</svg></div></div>`;
+// Conservative advance-width estimate (fractions of font size).
+// Overestimates on purpose: wrapping one line early is invisible,
+// clipping one character is the bug this replaces.
+function charWidth(ch, mono) {
+  if (mono) return 0.62;
+  const code = ch.codePointAt(0);
+  if (code >= 0x1100 && (code <= 0x11ff || code >= 0x2e80)) return 1.02; // CJK / fullwidth
+  if (ch === " ") return 0.34;
+  if (/[A-Z]/.test(ch)) return 0.7;
+  if (/[0-9]/.test(ch)) return 0.6;
+  if (/[iljtf.,:;|'!]/.test(ch)) return 0.36;
+  if (/[mwMW]/.test(ch)) return 0.92;
+  if (/[-–—/()]/.test(ch)) return 0.44;
+  return 0.56;
+}
+function measureText(text, fontSize, opts) {
+  const o = opts || {};
+  let w = 0;
+  for (const ch of String(text)) w += charWidth(ch, o.mono) * fontSize;
+  if (o.letterSpacing) w += o.letterSpacing * String(text).length;
+  return w * 1.06; // safety factor
 }
 
-// ---------- one-second figures + evidence relations (UX spec 2026-12-13) ----------
-// B: feasible-window axis + leg ledger. C: promise/rule facing bars.
-// Facing evidence pair. All pure-frontend over the existing windows /
-// evidence / missing contract; no core change. Red stays confirmed-only.
-const FIG_AMBER = "#855a14";
-const FIG_RED = "#b33a1f";
-const FIG_SLATE = "#5b6470";
-const FIG_INK = "#1c1b18";
-const FIG_BAR = "#857a63";
-const FIG_SANS = "font-family:-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif";
-const FIG_MONO = "font-family:ui-monospace,'SF Mono',Menlo,Consolas,monospace";
+// Word-wrap to maxWidth; a single over-long word (or spaceless JA
+// string) is hard-split by character. Returns every line.
+function wrapSvgText(text, maxWidth, fontSize, opts) {
+  const words = String(text ?? "").split(/\s+/).filter(Boolean);
+  if (!words.length) return [""];
+  const lines = [];
+  let line = "";
+  const fits = (s) => measureText(s, fontSize, opts) <= maxWidth;
+  const pushLongWord = (word) => {
+    let rest = word;
+    while (rest && !fits(rest)) {
+      let cut = rest.length;
+      while (cut > 1 && !fits(rest.slice(0, cut))) cut -= 1;
+      lines.push(rest.slice(0, cut));
+      rest = rest.slice(cut);
+    }
+    return rest;
+  };
+  for (const word of words) {
+    const candidate = line ? `${line} ${word}` : word;
+    if (fits(candidate)) { line = candidate; continue; }
+    if (line) lines.push(line);
+    line = fits(word) ? word : pushLongWord(word);
+  }
+  if (line) lines.push(line);
+  return lines.length ? lines : [""];
+}
 
+// Render one wrapped SVG text block. opts: x, y (first baseline),
+// text, maxWidth, size, fill, anchor, mono, weight, letterSpacing,
+// uppercase (applied in JS — SVG text-transform is unreliable),
+// maxLines (shrink towards minSize before exceeding it; exceeding
+// is allowed, clipping is not). Returns { svg, lines, size, height }
+// where height is the block height for caller geometry.
+function svgText(opts) {
+  const maxWidth = opts.maxWidth || 640;
+  const maxLines = opts.maxLines || 3;
+  const minSize = opts.minSize || 10;
+  const raw = opts.uppercase ? String(opts.text ?? "").toUpperCase() : String(opts.text ?? "");
+  let size = opts.size || 12;
+  let lines = wrapSvgText(raw, maxWidth, size, opts);
+  while (lines.length > maxLines && size > minSize) {
+    size -= 0.5;
+    lines = wrapSvgText(raw, maxWidth, size, opts);
+  }
+  const lineHeight = opts.lineHeight || Math.round(size * 1.3);
+  const anchor = opts.anchor || "start";
+  const tspans = lines.map((ln, i) =>
+    `<tspan x="${opts.x}"${i ? ` dy="${lineHeight}"` : ""}>${esc(ln)}</tspan>`).join("");
+  const svg = `<text x="${opts.x}" y="${opts.y}" text-anchor="${anchor}" font-size="${size}"` +
+    `${opts.weight ? ` font-weight="${opts.weight}"` : ""}` +
+    `${opts.letterSpacing ? ` letter-spacing="${opts.letterSpacing}"` : ""}` +
+    ` fill="${opts.fill || FIG.ink2}" style="${opts.mono ? SVG_MONO : SVG_SANS}">${tspans}</text>`;
+  return { svg, lines, size, height: lines.length * lineHeight, lineHeight };
+}
+// Height a label block will occupy, without rendering (row sizing).
+function svgTextHeight(text, maxWidth, size, opts) {
+  return svgText({ ...(opts || {}), x: 0, y: 0, text, maxWidth, size }).height;
+}
+// Baseline that vertically centres a block of `height` on `cy`.
+function centredBaseline(cy, height, size) {
+  return +(cy - height / 2 + size * 0.85).toFixed(1);
+}
+
+// Shared figure geometry: label column right-aligned to x=158,
+// track x 174..500, value column x 512..632 (wrapped, never clipped).
+const FIG_X0 = 174, FIG_X1 = 500, FIG_LABEL_X = 158, FIG_VALUE_X = 512;
+const FIG_LABEL_W = 150, FIG_VALUE_W = 120;
+function figureLabel(text, cy) {
+  const h = svgTextHeight(text, FIG_LABEL_W, 12, { letterSpacing: 1.2, uppercase: true });
+  return svgText({
+    x: FIG_LABEL_X, y: centredBaseline(cy, h, 12), text,
+    maxWidth: FIG_LABEL_W, size: 12, anchor: "end", fill: FIG.ink2,
+    letterSpacing: 1.2, uppercase: true,
+  }).svg;
+}
+function figureValue(text, cy) {
+  const h = svgTextHeight(text, FIG_VALUE_W, 12, { mono: true });
+  return svgText({
+    x: FIG_VALUE_X, y: centredBaseline(cy, h, 12), text,
+    maxWidth: FIG_VALUE_W, size: 12, fill: FIG.ink2, mono: true,
+  }).svg;
+}
+function figureRowHeight(label, value) {
+  return Math.max(36,
+    svgTextHeight(label, FIG_LABEL_W, 12, { letterSpacing: 1.2, uppercase: true }) + 14,
+    svgTextHeight(value, FIG_VALUE_W, 12, { mono: true }) + 14);
+}
+function hatchDefs(pid, colour) {
+  return `<defs><pattern id="${pid}" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">` +
+    `<rect width="5" height="5" fill="none"/><line x1="0" y1="0" x2="0" y2="5" stroke="${colour}" stroke-width="1"/></pattern></defs>`;
+}
+function patternId(prefix, finding) {
+  return `${prefix}-${String((finding && finding.findingId) || "x").replace(/[^a-z0-9]/gi, "")}`;
+}
+function figureShell(label, viewBoxH, svg, aria, extra) {
+  return `<div class="sub-block figure-block"><p class="sub-label"><span>${esc(label)}</span></p>` +
+    `<div class="figure-wrap"><svg class="figure-svg" viewBox="0 0 640 ${viewBoxH}" width="100%" role="img" aria-label="${esc(aria)}">${svg}</svg></div>` +
+    (extra || "") + `</div>`;
+}
+
+// ------------------------------------------------------------------
+// 4. Domain classification.
+// ------------------------------------------------------------------
+// Every finding type core emits lands in exactly one group; anything
+// unrecognised (including type "unknown" and unconfirmed_overlap)
+// falls into the unknown group — a finding is never silently dropped.
+function groupOf(finding) {
+  if (finding.type === "confirmed_conflict") return "confirmed_conflict";
+  if (finding.type === "evidence_gap") return "evidence_gap";
+  if (finding.type === "needs_human_judgement" || finding.type === "overlap_needs_rule") {
+    return "needs_human";
+  }
+  return "unknown";
+}
+function groupCounts(run) {
+  const counts = { confirmed_conflict: 0, evidence_gap: 0, needs_human: 0, unknown: 0 };
+  for (const f of run.findings || []) counts[groupOf(f)] += 1;
+  return counts;
+}
 function dedupeEvidence(f) {
   const seen = new Set();
   return (f.evidence || []).filter((e) => {
@@ -469,7 +580,8 @@ function dedupeEvidence(f) {
     return true;
   });
 }
-
+// Evidence roles derive only from the finding kind and the evidence
+// order core constructs; undetermined roles fall back to "Evidence".
 const ROLE_KEYS = {
   audience_overlap: ["promise", "staffUse", "rule"],
   booked_space_conflict: ["use", "booking", "move"],
@@ -481,8 +593,7 @@ const ROLE_KEYS = {
   access_operability_chain_incomplete: ["keyHolder", "namedHolder", "keyRole", "verification"],
 };
 function roleLabel(f, i) {
-  const key = (ROLE_KEYS[f.kind] || [])[i] || "evidence";
-  return tMap("roles", key);
+  return tMap("roles", (ROLE_KEYS[f.kind] || [])[i] || "evidence");
 }
 // Facing pair indices [left, right]; right is the deciding sentence.
 const FACING_PAIRS = {
@@ -491,45 +602,21 @@ const FACING_PAIRS = {
   access_promise_conflict: [0, 1],
   access_promise_chain_incomplete: [0, 1],
 };
-
-function evidenceQuoteHtml(f, e, i, extraClass) {
-  return `<blockquote class="${extraClass || ""}">` +
-    `<div class="evidence-role">${esc(roleLabel(f, i))}</div>` +
-    `<div class="quote">“${esc(String(e.quote || "").replace(/\s+/g, " ").trim())}”</div>` +
-    `<div class="source">${esc(e.docTitle || t("unknownDocument"))}${e.docVersion ? ` · ${esc(e.docVersion)}` : ""}</div></blockquote>`;
+// Hierarchy for the non-facing evidence list: the rule / prohibiting
+// quote first, then the rest in source order. A quote counts as
+// prohibiting by its role or by prohibiting language in the quote
+// itself; ranking never invents a role, it only reorders display.
+const PROHIBITING_RE = /\b(must not|must never|not permitted|prohibited|locked|only during|except during|never|no [a-z]+ (?:is|are) (?:allowed|permitted))\b/i;
+function isProhibiting(f, e, i) {
+  const role = (ROLE_KEYS[f.kind] || [])[i];
+  return role === "rule" || PROHIBITING_RE.test(String(e.quote || ""));
 }
-
-function evidenceHtml(f) {
-  const evidence = dedupeEvidence(f);
-  if (!evidence.length) return "";
-  const group = groupOf(f);
-  const pair = FACING_PAIRS[f.kind];
-  let inner = "";
-  if (pair && evidence[pair[0]] && evidence[pair[1]]) {
-    const used = new Set(pair);
-    inner += `<div class="facing-pair ${group}">` +
-      `<div class="facing-side">${evidenceQuoteHtml(f, evidence[pair[0]], pair[0], "facing-left")}</div>` +
-      `<div class="facing-vs" aria-hidden="true">${esc(t("versus"))}</div>` +
-      `<div class="facing-side">${evidenceQuoteHtml(f, evidence[pair[1]], pair[1], "facing-right fatal")}</div></div>`;
-    const rest = evidence.map((e, i) => [e, i]).filter(([, i]) => !used.has(i));
-    if (rest.length) {
-      const roles = rest.map(([, i]) => roleLabel(f, i)).join(", ");
-      inner += `<details class="evidence-more"><summary>${esc(t("moreQuotes", rest.length, roles))}</summary>` +
-        rest.map(([e, i]) => evidenceQuoteHtml(f, e, i)).join("") + `</details>`;
-    }
-  } else {
-    inner = evidence.map((e, i) => evidenceQuoteHtml(f, e, i)).join("");
-  }
-  return `<div class="evidence sub-block"><p class="sub-label"><span>${esc(t("evidence"))}</span></p>${inner}</div>`;
-}
-
-function legCell(labelKey, status) {
-  return `<div class="leg-cell leg-${status}"><span class="leg-label">${esc(tMap("legs", labelKey))}</span>` +
-    `<span class="leg-status">${esc(tMap("legStatus", status))}</span></div>`;
-}
-function legLedgerHtml(cells) {
-  if (!cells.length) return "";
-  return `<div class="leg-ledger" role="list">${cells.join("")}</div>`;
+function rankEvidence(f, evidence) {
+  return evidence
+    .map((e, i) => [e, i])
+    .sort((a, b) =>
+      (isProhibiting(f, b[0], b[1]) ? 1 : 0) - (isProhibiting(f, a[0], a[1]) ? 1 : 0) ||
+      a[1] - b[1]);
 }
 function missingHas(f, re) {
   return (f.missing || []).some((m) => re.test(String(m)));
@@ -538,6 +625,159 @@ function evidenceHas(f, re) {
   return dedupeEvidence(f).some((e) => re.test(String(e.quote || "")));
 }
 
+// ------------------------------------------------------------------
+// 5. Components.
+// ------------------------------------------------------------------
+
+// --- Figure A: timeline (audience / booked-space overlaps) --------
+// One inline SVG; scales deterministically at any iframe width.
+// At narrow widths labels stack above their track instead of
+// shrinking into illegibility or scrolling sideways.
+function timelineRows(finding) {
+  const rows = [];
+  for (const [key, value] of Object.entries(finding.windows || {})) {
+    const parsed = parseWindow(value);
+    if (parsed) rows.push({ key, label: tMap("windows", key), value, parsed });
+  }
+  return rows;
+}
+function timelineScale(finding, rows) {
+  const overlap = parseWindow(finding.overlap);
+  const hasOverlap = !!(overlap && overlap.kind === "interval");
+  let lo = Infinity, hi = -Infinity;
+  for (const r of rows) {
+    const a = r.parsed.kind === "point" ? r.parsed.at : r.parsed.start;
+    const b = r.parsed.kind === "point" ? r.parsed.at : r.parsed.end;
+    lo = Math.min(lo, a); hi = Math.max(hi, b);
+  }
+  if (hasOverlap) { lo = Math.min(lo, overlap.start); hi = Math.max(hi, overlap.end); }
+  lo = Math.max(0, lo - 30); hi = Math.min(24 * 60, hi + 30);
+  if (hi - lo < 60) hi = lo + 60;
+  return { overlap, hasOverlap, lo, hi };
+}
+function barWithOverlap(x, parsed, overlap, hasOverlap, cy, sem) {
+  if (parsed.kind === "point") {
+    const px = x(parsed.at);
+    return `<line x1="${px}" y1="${cy - 9}" x2="${px}" y2="${cy + 9}" stroke="${FIG.ink}" stroke-width="2"/>` +
+      `<rect x="${px - 3.5}" y="${cy - 14.5}" width="7" height="7" fill="${FIG.ink}" transform="rotate(45 ${px} ${cy - 11})"/>`;
+  }
+  const bx = x(parsed.start), bw = Math.max(2, +(x(parsed.end) - bx).toFixed(1));
+  let svg = `<rect x="${bx}" y="${cy - 4.5}" width="${bw}" height="9" fill="${FIG.bar}"/>`;
+  if (hasOverlap) {
+    const os = Math.max(parsed.start, overlap.start);
+    const oe = Math.min(parsed.end, overlap.end);
+    if (oe > os) {
+      const ox = x(os), ow = Math.max(2, +(x(oe) - ox).toFixed(1));
+      svg += `<rect x="${ox}" y="${cy - 6}" width="${ow}" height="12" fill="${sem}"/>`;
+    }
+  }
+  return svg;
+}
+function overlapBracket(x, overlap, top, sem, labelText, valueText, labelX) {
+  const ox1 = x(overlap.start), ox2 = x(overlap.end);
+  const mid = Math.min(FIG_X1 - 60, Math.max(FIG_X0 + 60, (ox1 + ox2) / 2));
+  const value = svgText({
+    x: mid, y: top + 26, text: valueText, maxWidth: FIG_X1 - FIG_X0,
+    size: 13, weight: 600, anchor: "middle", fill: sem, mono: true,
+  });
+  let svg = "";
+  if (labelText) svg += figureLabel(labelText, top + 7);
+  svg += `<path d="M ${ox1} ${top} L ${ox1} ${top + 7} L ${ox2} ${top + 7} L ${ox2} ${top}" fill="none" stroke="${sem}" stroke-width="1"/>`;
+  svg += value.svg;
+  return { svg, height: 26 + value.height };
+}
+
+function timelineHtml(finding, opts) {
+  const rows = timelineRows(finding);
+  if (!rows.length) return "";
+  const { overlap, hasOverlap, lo, hi } = timelineScale(finding, rows);
+  const sem = GROUP_SEMANTIC[groupOf(finding)] || FIG.slate;
+  const narrow = opts && typeof opts.narrow === "boolean"
+    ? opts.narrow
+    : typeof window !== "undefined" && window.innerWidth <= 640;
+  const aria = rows.map((r) => `${r.label} ${r.value}`).join("; ") +
+    (hasOverlap ? `; ${t("overlap")} ${finding.overlap}` : "");
+
+  if (narrow) {
+    // Label and value stacked above each track; both wrapped.
+    const X0 = 8, X1 = 352;
+    const x = (min) => +(X0 + ((min - lo) / (hi - lo)) * (X1 - X0)).toFixed(1);
+    let svg = "", y = 4;
+    for (const r of rows) {
+      const label = svgText({
+        x: X0, y: y + 11, text: r.label, maxWidth: 200, size: 11,
+        letterSpacing: 1.1, uppercase: true, fill: FIG.ink2,
+      });
+      const value = svgText({
+        x: X1, y: y + 11, text: r.value, maxWidth: 140, size: 11.5,
+        anchor: "end", mono: true, fill: FIG.ink2,
+      });
+      const headH = Math.max(label.height, value.height);
+      const cy = y + headH + 12;
+      svg += label.svg + value.svg;
+      svg += `<line x1="${X0}" y1="${cy}" x2="${X1}" y2="${cy}" stroke="${FIG.rule}"/>`;
+      svg += barWithOverlap(x, r.parsed, overlap, hasOverlap, cy, sem);
+      y = cy + 16;
+    }
+    if (hasOverlap) {
+      const bracket = overlapBracket(
+        (min) => +(X0 + ((min - lo) / (hi - lo)) * (X1 - X0)).toFixed(1),
+        overlap, y + 2, sem, null, `${t("overlap")} ${finding.overlap}`);
+      svg += bracket.svg;
+      y += bracket.height + 4;
+    }
+    const axisY = y + 6;
+    svg += `<line x1="${X0}" y1="${axisY}" x2="${X1}" y2="${axisY}" stroke="${FIG.rule}"/>`;
+    svg += svgText({ x: X0, y: axisY + 17, text: fmtMin(lo), maxWidth: 60, size: 11, mono: true, fill: FIG.ink3 }).svg;
+    svg += svgText({ x: X1, y: axisY + 17, text: fmtMin(hi), maxWidth: 60, size: 11, mono: true, anchor: "end", fill: FIG.ink3 }).svg;
+    return `<div class="sub-block"><p class="sub-label"><span>${esc(t("timeline"))}</span></p>` +
+      `<div class="figure-wrap"><svg class="figure-svg" viewBox="0 0 360 ${axisY + 24}" width="100%" role="img" aria-label="${esc(aria)}">${svg}</svg></div></div>`;
+  }
+
+  const x = (min) => +(FIG_X0 + ((min - lo) / (hi - lo)) * (FIG_X1 - FIG_X0)).toFixed(1);
+  let svg = "", y = 6;
+  for (const r of rows) {
+    const rowH = figureRowHeight(r.label, r.value);
+    const cy = y + rowH / 2;
+    svg += figureLabel(r.label, cy);
+    svg += `<line x1="${FIG_X0}" y1="${cy}" x2="${FIG_X1}" y2="${cy}" stroke="${FIG.rule}"/>`;
+    svg += barWithOverlap(x, r.parsed, overlap, hasOverlap, cy, sem);
+    if (r.parsed.kind === "point" && r.key === "public") {
+      const px = Math.min(FIG_X1 - 44, Math.max(FIG_X0 + 44, x(r.parsed.at)));
+      svg += svgText({
+        x: px, y: cy - 20, text: `${t("doors")} ${fmtMin(r.parsed.at)}`,
+        maxWidth: 120, size: 11, mono: true, anchor: "middle", fill: FIG.ink2,
+      }).svg;
+    }
+    svg += figureValue(r.value, cy);
+    y += rowH;
+  }
+  if (hasOverlap) {
+    const bracket = overlapBracket(x, overlap, y + 8, sem, t("overlap"), finding.overlap);
+    svg += bracket.svg;
+    y += 8 + bracket.height;
+  }
+  const axisY = y + 10;
+  for (let tt = Math.ceil(lo / 30) * 30; tt <= hi; tt += 30) {
+    svg += `<line x1="${x(tt)}" y1="${axisY}" x2="${x(tt)}" y2="${axisY + 5}" stroke="${FIG.tick}"/>`;
+    if (tt % 60 === 0 && tt > lo + 35 && tt < hi - 35) {
+      svg += svgText({ x: x(tt), y: axisY + 19, text: fmtMin(tt), maxWidth: 60, size: 11, mono: true, anchor: "middle", fill: FIG.ink3 }).svg;
+    }
+  }
+  svg += svgText({ x: FIG_X0, y: axisY + 19, text: fmtMin(lo), maxWidth: 60, size: 11, mono: true, fill: FIG.ink3 }).svg;
+  svg += svgText({ x: FIG_X1, y: axisY + 19, text: fmtMin(hi), maxWidth: 60, size: 11, mono: true, anchor: "end", fill: FIG.ink3 }).svg;
+  return figureShell(t("timeline"), axisY + 26, svg, aria);
+}
+
+// --- Leg ledgers (dependency / access chains) ----------------------
+function legCell(labelKey, status) {
+  return `<div class="leg-cell leg-${status}" role="listitem"><span class="leg-label">${esc(tMap("legs", labelKey))}</span>` +
+    `<span class="leg-status">${esc(tMap("legStatus", status))}</span></div>`;
+}
+function legLedgerHtml(cells) {
+  if (!cells.length) return "";
+  return `<div class="leg-ledger" role="list">${cells.join("")}</div>`;
+}
 function dependencyLegsHtml(f) {
   const w = f.windows || {};
   const callOutMissing = missingHas(f, /call-out/i);
@@ -553,7 +793,6 @@ function dependencyLegsHtml(f) {
     legCell("setupBasis", basisMissing ? "missing" : "assumed"),
   ]);
 }
-
 function accessLegsHtml(f) {
   const evidence = dedupeEvidence(f);
   if (f.kind === "access_operability_gap" || f.kind === "access_operability_chain_incomplete") {
@@ -576,8 +815,10 @@ function accessLegsHtml(f) {
   ]);
 }
 
-// B figure: room booking and technician window on one axis; the empty
-// intersection is the conclusion. Amber only — never red (evidence gap).
+// --- Figure B: dependency / feasible window ------------------------
+// Room booking and technician window on one axis; the empty
+// intersection is the conclusion. Amber only — an evidence gap is
+// never drawn in confirmed-conflict red.
 function dependencyFigureHtml(f) {
   const w = f.windows || {};
   const room = parseWindow(w.roomBooked);
@@ -587,86 +828,111 @@ function dependencyFigureHtml(f) {
       !deadline || deadline.kind !== "point") return "";
   const lo = Math.max(0, Math.min(room.start, service.start) - 30);
   const hi = Math.min(24 * 60, Math.max(room.end, deadline.at) + 30);
-  const X0 = 174, X1 = 500;
-  const x = (min) => +(X0 + ((min - lo) / (hi - lo)) * (X1 - X0)).toFixed(1);
-  const pid = `hatch-${String(f.findingId || "b").replace(/[^a-z0-9]/gi, "")}`;
+  const x = (min) => +(FIG_X0 + ((min - lo) / (hi - lo)) * (FIG_X1 - FIG_X0)).toFixed(1);
+  const pid = patternId("hatch", f);
   const rows = [
     { label: tMap("windows", "roomBooked"), value: w.roomBooked, iv: room },
     { label: tMap("windows", "serviceWindow"), value: w.serviceWindow, iv: service },
   ];
-  let svg = `<defs><pattern id="${pid}" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">` +
-    `<rect width="5" height="5" fill="none"/><line x1="0" y1="0" x2="0" y2="5" stroke="${FIG_AMBER}" stroke-width="1"/></pattern></defs>`;
-  rows.forEach((r, i) => {
-    const cy = 24 + i * 36;
-    svg += `<text x="158" y="${cy + 4}" text-anchor="end" font-size="12" letter-spacing="1.2" fill="#57534a" style="${FIG_SANS};text-transform:uppercase">${esc(r.label)}</text>`;
-    svg += `<line x1="${X0}" y1="${cy}" x2="${X1}" y2="${cy}" stroke="#e4ded2"/>`;
-    svg += `<rect x="${x(r.iv.start)}" y="${cy - 4.5}" width="${Math.max(2, x(r.iv.end) - x(r.iv.start))}" height="9" fill="${FIG_BAR}"/>`;
-    svg += `<text x="512" y="${cy + 4}" font-size="12" fill="#57534a" style="${FIG_MONO}">${esc(r.value)}</text>`;
-  });
-  // Deadline row: vertical line + diamond.
-  const dy = 24 + 2 * 36, dx = x(deadline.at);
-  svg += `<text x="158" y="${dy + 4}" text-anchor="end" font-size="12" letter-spacing="1.2" fill="#57534a" style="${FIG_SANS};text-transform:uppercase">${esc(tMap("windows", "setupDeadline"))}</text>`;
-  svg += `<line x1="${X0}" y1="${dy}" x2="${X1}" y2="${dy}" stroke="#e4ded2"/>`;
-  svg += `<line x1="${dx}" y1="12" x2="${dx}" y2="${dy + 10}" stroke="${FIG_INK}" stroke-width="1" stroke-dasharray="3 3"/>`;
-  svg += `<rect x="${dx - 3.5}" y="${dy - 14.5}" width="7" height="7" fill="${FIG_INK}" transform="rotate(45 ${dx} ${dy - 11})"/>`;
-  svg += `<text x="512" y="${dy + 4}" font-size="12" fill="#57534a" style="${FIG_MONO}">${esc(w.setupDeadline)}</text>`;
-  // The empty feasible window: from service end to the deadline the room
-  // is booked and the technician is gone; hatched, unfilled, labelled.
+  let svg = hatchDefs(pid, FIG.amber);
+  let y = 6;
+  const centres = [];
+  for (const r of rows) {
+    const rowH = figureRowHeight(r.label, r.value);
+    const cy = y + rowH / 2;
+    centres.push(cy);
+    svg += figureLabel(r.label, cy);
+    svg += `<line x1="${FIG_X0}" y1="${cy}" x2="${FIG_X1}" y2="${cy}" stroke="${FIG.rule}"/>`;
+    svg += `<rect x="${x(r.iv.start)}" y="${cy - 4.5}" width="${Math.max(2, x(r.iv.end) - x(r.iv.start))}" height="9" fill="${FIG.bar}"/>`;
+    svg += figureValue(r.value, cy);
+    y += rowH;
+  }
+  // Deadline row: dashed line through the figure + diamond marker.
+  const dRowH = figureRowHeight(tMap("windows", "setupDeadline"), w.setupDeadline);
+  const dy = y + dRowH / 2, dx = x(deadline.at);
+  svg += figureLabel(tMap("windows", "setupDeadline"), dy);
+  svg += `<line x1="${FIG_X0}" y1="${dy}" x2="${FIG_X1}" y2="${dy}" stroke="${FIG.rule}"/>`;
+  svg += `<line x1="${dx}" y1="${centres[0] - 12}" x2="${dx}" y2="${dy + 10}" stroke="${FIG.ink}" stroke-dasharray="3 3"/>`;
+  svg += `<rect x="${dx - 3.5}" y="${dy - 14.5}" width="7" height="7" fill="${FIG.ink}" transform="rotate(45 ${dx} ${dy - 11})"/>`;
+  svg += figureValue(w.setupDeadline, dy);
+  y += dRowH;
+  // The empty feasible window: hatched, unfilled, labelled (wrapped).
   const boxX1 = x(Math.min(service.end, deadline.at));
   const boxX2 = x(deadline.at);
-  const boxY = dy + 24;
+  const boxY = y + 10;
   if (boxX2 > boxX1 + 8) {
-    svg += `<rect x="${boxX1}" y="${boxY}" width="${boxX2 - boxX1}" height="18" fill="url(#${pid})" stroke="${FIG_AMBER}"/>`;
+    svg += `<rect x="${boxX1}" y="${boxY}" width="${boxX2 - boxX1}" height="18" fill="url(#${pid})" stroke="${FIG.amber}"/>`;
   }
-  svg += `<text x="${Math.max(X0 + 4, boxX1)}" y="${boxY + 36}" font-size="13" font-weight="600" fill="${FIG_AMBER}" style="${FIG_SANS}">${esc(t("feasibleWindow"))}</text>`;
-  const axisY = boxY + 52;
+  const label = svgText({
+    x: Math.max(FIG_X0, Math.min(boxX1, FIG_X1 - 120)), y: boxY + 36,
+    text: t("feasibleWindow"), maxWidth: FIG_X1 - FIG_X0, size: 13,
+    weight: 600, fill: FIG.amber,
+  });
+  svg += label.svg;
+  const axisY = boxY + 36 + label.height + 6;
   for (let tt = Math.ceil(lo / 60) * 60; tt <= hi; tt += 60) {
-    svg += `<line x1="${x(tt)}" y1="${axisY}" x2="${x(tt)}" y2="${axisY + 5}" stroke="#c9c0ae"/>`;
+    svg += `<line x1="${x(tt)}" y1="${axisY}" x2="${x(tt)}" y2="${axisY + 5}" stroke="${FIG.tick}"/>`;
     if (tt > lo + 20 && tt < hi - 20) {
-      svg += `<text x="${x(tt)}" y="${axisY + 19}" text-anchor="middle" font-size="11" fill="#6f695d" style="${FIG_MONO}">${fmtMin(tt)}</text>`;
+      svg += svgText({ x: x(tt), y: axisY + 19, text: fmtMin(tt), maxWidth: 60, size: 11, mono: true, anchor: "middle", fill: FIG.ink3 }).svg;
     }
   }
-  svg += `<text x="${X0}" y="${axisY + 19}" font-size="11" fill="#6f695d" style="${FIG_MONO}">${fmtMin(lo)}</text>`;
-  svg += `<text x="${X1}" y="${axisY + 19}" text-anchor="end" font-size="11" fill="#6f695d" style="${FIG_MONO}">${fmtMin(hi)}</text>`;
-  const H = axisY + 26;
+  svg += svgText({ x: FIG_X0, y: axisY + 19, text: fmtMin(lo), maxWidth: 60, size: 11, mono: true, fill: FIG.ink3 }).svg;
+  svg += svgText({ x: FIG_X1, y: axisY + 19, text: fmtMin(hi), maxWidth: 60, size: 11, mono: true, anchor: "end", fill: FIG.ink3 }).svg;
   const aria = `${tMap("windows", "roomBooked")} ${w.roomBooked}; ${tMap("windows", "serviceWindow")} ${w.serviceWindow}; ` +
     `${tMap("windows", "setupDeadline")} ${w.setupDeadline}; ${t("feasibleWindow")}`;
-  return `<div class="sub-block figure-block"><p class="sub-label"><span>${esc(t("timeline"))}</span></p>` +
-    `<div class="figure-wrap"><svg class="figure-svg" viewBox="0 0 640 ${H}" width="100%" role="img" aria-label="${esc(aria)}">${svg}</svg></div>` +
-    dependencyLegsHtml(f) + `</div>`;
+  return figureShell(t("timeline"), axisY + 26, svg, aria, dependencyLegsHtml(f));
 }
 
-// C figure: promise bar vs locked rule bar, facing across the full width.
-// Red bracket only when confirmed; slate when the chain is incomplete.
+// --- Figure C: access promise vs locked rule -----------------------
+// Promise bar (hollow, unbroken) facing the rule bar (hatched =
+// locked, one narrow deliveries gap). The right-hand labels are
+// long prose ("open throughout the festival") — they wrap inside
+// their column and the row grows; they never clip. Bracket colour:
+// red only when confirmed, slate when the chain is incomplete.
 function accessFigureHtml(f) {
   const w = f.windows || {};
   const promised = w.promised || "open throughout";
   const rule = w.rule || "locked except during scheduled deliveries";
-  const confirmed = f.type === "confirmed_conflict";
-  const sem = confirmed ? FIG_RED : FIG_SLATE;
-  const pid = `lock-${String(f.findingId || "c").replace(/[^a-z0-9]/gi, "")}`;
-  const X0 = 174, X1 = 500, W = X1 - X0;
-  const gapX = X0 + W * 0.62, gapW = 26;
-  let svg = `<defs><pattern id="${pid}" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">` +
-    `<rect width="5" height="5" fill="none"/><line x1="0" y1="0" x2="0" y2="5" stroke="${FIG_INK}" stroke-width="1"/></pattern></defs>`;
-  // Promised: hollow, unbroken.
-  svg += `<text x="158" y="28" text-anchor="end" font-size="12" letter-spacing="1.2" fill="#57534a" style="${FIG_SANS};text-transform:uppercase">${esc(tMap("windows", "promised"))}</text>`;
-  svg += `<rect x="${X0}" y="17" width="${W}" height="14" fill="none" stroke="${FIG_INK}" stroke-width="1.5"/>`;
-  svg += `<text x="512" y="28" font-size="12" fill="#57534a" style="${FIG_MONO}">${esc(promised)}</text>`;
-  // Rule: hatched (locked), one narrow deliveries gap.
-  svg += `<text x="158" y="64" text-anchor="end" font-size="12" letter-spacing="1.2" fill="#57534a" style="${FIG_SANS};text-transform:uppercase">${esc(tMap("windows", "rule"))}</text>`;
-  svg += `<rect x="${X0}" y="53" width="${gapX - X0}" height="14" fill="url(#${pid})" stroke="${FIG_INK}"/>`;
-  svg += `<rect x="${gapX + gapW}" y="53" width="${X1 - gapX - gapW}" height="14" fill="url(#${pid})" stroke="${FIG_INK}"/>`;
-  svg += `<text x="${gapX + gapW / 2}" y="82" text-anchor="middle" font-size="11" fill="#57534a" style="${FIG_SANS}">${esc(t("deliveriesOnly"))}</text>`;
-  svg += `<text x="512" y="64" font-size="12" fill="#57534a" style="${FIG_MONO}">${esc(rule)}</text>`;
+  const sem = f.type === "confirmed_conflict" ? FIG.red : FIG.slate;
+  const pid = patternId("lock", f);
+  const W = FIG_X1 - FIG_X0;
+  const gapX = FIG_X0 + W * 0.62, gapW = 26;
+  let svg = hatchDefs(pid, FIG.ink);
+  let y = 6;
+  // Promised row.
+  const pRowH = figureRowHeight(tMap("windows", "promised"), promised);
+  const pCy = y + pRowH / 2;
+  svg += figureLabel(tMap("windows", "promised"), pCy);
+  svg += `<rect x="${FIG_X0}" y="${pCy - 7}" width="${W}" height="14" fill="none" stroke="${FIG.ink}" stroke-width="1.5"/>`;
+  svg += figureValue(promised, pCy);
+  y += pRowH;
+  // Rule row.
+  const rRowH = figureRowHeight(tMap("windows", "rule"), rule);
+  const rCy = y + rRowH / 2;
+  svg += figureLabel(tMap("windows", "rule"), rCy);
+  svg += `<rect x="${FIG_X0}" y="${rCy - 7}" width="${gapX - FIG_X0}" height="14" fill="url(#${pid})" stroke="${FIG.ink}"/>`;
+  svg += `<rect x="${gapX + gapW}" y="${rCy - 7}" width="${FIG_X1 - gapX - gapW}" height="14" fill="url(#${pid})" stroke="${FIG.ink}"/>`;
+  svg += figureValue(rule, rCy);
+  y += rRowH;
+  // Deliveries-gap caption, centred on the gap but clamped/wrapped
+  // inside the track so it cannot run off either edge.
+  const cap = svgText({
+    x: Math.min(FIG_X1 - 60, Math.max(FIG_X0 + 60, gapX + gapW / 2)),
+    y: y + 15, text: t("deliveriesOnly"), maxWidth: 140, size: 11,
+    anchor: "middle", fill: FIG.ink2,
+  });
+  svg += cap.svg;
+  y += 15 + cap.height;
   // Bracket across the full width: the collision itself.
-  const by = 96;
-  svg += `<path d="M ${X0} ${by} L ${X0} ${by + 7} L ${X1} ${by + 7} L ${X1} ${by}" fill="none" stroke="${sem}" stroke-width="1.5"/>`;
-  svg += `<text x="${(X0 + X1) / 2}" y="${by + 26}" text-anchor="middle" font-size="13" font-weight="600" fill="${sem}" style="${FIG_SANS}">${esc(f.overlap || promised)}</text>`;
+  const by = y + 6;
+  svg += `<path d="M ${FIG_X0} ${by} L ${FIG_X0} ${by + 7} L ${FIG_X1} ${by + 7} L ${FIG_X1} ${by}" fill="none" stroke="${sem}" stroke-width="1.5"/>`;
+  const bracketLabel = svgText({
+    x: (FIG_X0 + FIG_X1) / 2, y: by + 26, text: f.overlap || promised,
+    maxWidth: W, size: 13, weight: 600, anchor: "middle", fill: sem,
+  });
+  svg += bracketLabel.svg;
   const aria = `${tMap("windows", "promised")}: ${promised}; ${tMap("windows", "rule")}: ${rule}; ${f.overlap || ""}`;
-  return `<div class="sub-block figure-block"><p class="sub-label"><span>${esc(t("timeline"))}</span></p>` +
-    `<div class="figure-wrap"><svg class="figure-svg" viewBox="0 0 640 132" width="100%" role="img" aria-label="${esc(aria)}">${svg}</svg></div>` +
-    accessLegsHtml(f) + `</div>`;
+  return figureShell(t("timeline"), by + 26 + bracketLabel.height, svg, aria, accessLegsHtml(f));
 }
 
 function figureHtml(f) {
@@ -686,9 +952,55 @@ function figureHtml(f) {
   return timelineHtml(f);
 }
 
+// --- Evidence, with hierarchy --------------------------------------
+// Facing kinds: promise vs the deciding (rule/prohibiting) quote,
+// side by side, the deciding quote emphasised. Other kinds: the
+// rule/prohibiting quote first, then source order. Either way, when
+// a finding carries more than three quotes the remainder fold
+// behind a <details> — the wall never opens at full height.
+const EVIDENCE_VISIBLE = 3;
+function evidenceQuoteHtml(f, e, i, extraClass) {
+  const version = versionLabel(e.docVersion);
+  return `<blockquote class="${extraClass || ""}">` +
+    `<div class="evidence-role">${esc(roleLabel(f, i))}</div>` +
+    `<div class="quote">“${esc(String(e.quote || "").replace(/\s+/g, " ").trim())}”</div>` +
+    `<div class="source">${esc(e.docTitle || t("unknownDocument"))}${version ? ` · ${esc(version)}` : ""}</div></blockquote>`;
+}
+function foldedQuotesHtml(f, pairs) {
+  if (!pairs.length) return "";
+  const roles = pairs.map(([, i]) => roleLabel(f, i)).join(", ");
+  return `<details class="evidence-more"><summary>${esc(t("moreQuotes", pairs.length, roles))}</summary>` +
+    pairs.map(([e, i]) => evidenceQuoteHtml(f, e, i)).join("") + `</details>`;
+}
+function evidenceHtml(f) {
+  const evidence = dedupeEvidence(f);
+  if (!evidence.length) return "";
+  const pair = FACING_PAIRS[f.kind];
+  let inner = "";
+  if (pair && evidence[pair[0]] && evidence[pair[1]]) {
+    const used = new Set(pair);
+    inner += `<div class="facing-pair ${groupOf(f)}">` +
+      `<div class="facing-side">${evidenceQuoteHtml(f, evidence[pair[0]], pair[0], "facing-left")}</div>` +
+      `<div class="facing-vs" aria-hidden="true">${esc(t("versus"))}</div>` +
+      `<div class="facing-side">${evidenceQuoteHtml(f, evidence[pair[1]], pair[1], "facing-right fatal")}</div></div>`;
+    const rest = evidence.map((e, i) => [e, i]).filter(([, i]) => !used.has(i));
+    inner += evidence.length > EVIDENCE_VISIBLE
+      ? foldedQuotesHtml(f, rest)
+      : rest.map(([e, i]) => evidenceQuoteHtml(f, e, i)).join("");
+  } else {
+    const ranked = rankEvidence(f, evidence);
+    inner += ranked.slice(0, EVIDENCE_VISIBLE)
+      .map(([e, i], n) => evidenceQuoteHtml(f, e, i, n === 0 && isProhibiting(f, e, i) ? "fatal" : ""))
+      .join("");
+    inner += foldedQuotesHtml(f, ranked.slice(EVIDENCE_VISIBLE));
+  }
+  return `<div class="evidence sub-block"><p class="sub-label"><span>${esc(t("evidence"))}</span></p>${inner}</div>`;
+}
+
+// --- Finding --------------------------------------------------------
 function nextStepHtml(f) {
   const state = f.closureState || "open";
-  let text = null;
+  let text;
   if (state !== "open" && STRINGS[lang].nextByState[state]) {
     text = STRINGS[lang].nextByState[state];
   } else if (f.type === "confirmed_conflict") text = t("nextConfirmed");
@@ -697,141 +1009,13 @@ function nextStepHtml(f) {
   else text = t("nextNeedsHuman", (f.missing || [])[0] || "");
   return `<p class="next-step"><span class="next-label">${esc(t("nextLabel"))}</span>${esc(text)}</p>`;
 }
-
-function timelineHtml(finding) {
-  const rows = [];
-  for (const [key, value] of Object.entries(finding.windows || {})) {
-    const parsed = parseWindow(value);
-    if (parsed) rows.push({ label: tMap("windows", key), value, parsed });
-  }
-  if (!rows.length) return "";
-  const overlap = parseWindow(finding.overlap);
-  const hasOverlap = overlap && overlap.kind === "interval";
-  let lo = Infinity, hi = -Infinity;
-  for (const r of rows) {
-    const a = r.parsed.kind === "point" ? r.parsed.at : r.parsed.start;
-    const b = r.parsed.kind === "point" ? r.parsed.at : r.parsed.end;
-    lo = Math.min(lo, a); hi = Math.max(hi, b);
-  }
-  if (hasOverlap) { lo = Math.min(lo, overlap.start); hi = Math.max(hi, overlap.end); }
-  lo = Math.max(0, lo - 30); hi = Math.min(24 * 60, hi + 30);
-  if (hi - lo < 60) hi = lo + 60;
-  const group = groupOf(finding);
-  const sem = TL_SEMANTIC[group] || TL_SEMANTIC.unknown;
-  if (typeof window !== "undefined" && window.innerWidth <= 640) {
-    return timelineCompactHtml(finding, rows, overlap, hasOverlap, lo, hi, sem);
-  }
-  // Geometry: 640-wide viewBox; label column right-aligned to x=158,
-  // track x 174..500, value column from x=512.
-  const X0 = 174, X1 = 500;
-  const x = (min) => +(X0 + ((min - lo) / (hi - lo)) * (X1 - X0)).toFixed(1);
-  const ROW = 36, TOP = 6;
-  const rowsH = rows.length * ROW;
-  const annotateH = hasOverlap ? 42 : 0;
-  const axisY = TOP + rowsH + annotateH + 8;
-  const H = axisY + 24;
-  const sans = "font-family:-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif";
-  const mono = "font-family:ui-monospace,'SF Mono',Menlo,Consolas,monospace";
-  let svg = "";
-  rows.forEach((r, i) => {
-    const cy = TOP + i * ROW + ROW / 2;
-    svg += `<text x="158" y="${cy + 4}" text-anchor="end" font-size="12" letter-spacing="1.2" fill="#57534a" style="${sans};text-transform:uppercase">${esc(r.label)}</text>`;
-    svg += `<line x1="${X0}" y1="${cy}" x2="${X1}" y2="${cy}" stroke="#e4ded2" stroke-width="1"/>`;
-    if (r.parsed.kind === "point") {
-      const px = x(r.parsed.at);
-      svg += `<line x1="${px}" y1="${cy - 9}" x2="${px}" y2="${cy + 9}" stroke="#1c1b18" stroke-width="2"/>`;
-      svg += `<rect x="${px - 3.5}" y="${cy - 14.5}" width="7" height="7" fill="#1c1b18" transform="rotate(45 ${px} ${cy - 11})"/>`;
-      if (r.label === tMap("windows", "public")) {
-        svg += `<text x="${px}" y="${cy - 20}" text-anchor="middle" font-size="11" fill="#57534a" style="${mono}">doors ${fmtMin(r.parsed.at)}</text>`;
-      }
-    } else {
-      const bx = x(r.parsed.start), bw = Math.max(2, +(x(r.parsed.end) - bx).toFixed(1));
-      svg += `<rect x="${bx}" y="${cy - 4.5}" width="${bw}" height="9" fill="#857a63"/>`;
-      if (hasOverlap) {
-        const os = Math.max(r.parsed.start, overlap.start);
-        const oe = Math.min(r.parsed.end, overlap.end);
-        if (oe > os) {
-          const ox = x(os), ow = Math.max(2, +(x(oe) - ox).toFixed(1));
-          svg += `<rect x="${ox}" y="${cy - 6}" width="${ow}" height="12" fill="${sem}"/>`;
-        }
-      }
-    }
-    svg += `<text x="512" y="${cy + 4}" font-size="12" fill="#57534a" style="${mono}">${esc(r.value)}</text>`;
-  });
-  if (hasOverlap) {
-    const by = TOP + rowsH + 8;
-    const ox1 = x(overlap.start), ox2 = x(overlap.end);
-    const mid = Math.min(X1 - 40, Math.max(X0 + 40, (ox1 + ox2) / 2));
-    svg += `<text x="158" y="${by + 14}" text-anchor="end" font-size="12" letter-spacing="1.2" fill="#57534a" style="${sans};text-transform:uppercase">${esc(t("overlap"))}</text>`;
-    svg += `<path d="M ${ox1} ${by} L ${ox1} ${by + 7} L ${ox2} ${by + 7} L ${ox2} ${by}" fill="none" stroke="${sem}" stroke-width="1"/>`;
-    svg += `<text x="${mid}" y="${by + 26}" text-anchor="middle" font-size="13" font-weight="600" fill="${sem}" style="${mono}">${esc(finding.overlap)}</text>`;
-  }
-  // Axis: ticks every 30 minutes; labels at both ends and on the hour.
-  for (let tt = Math.ceil(lo / 30) * 30; tt <= hi; tt += 30) {
-    svg += `<line x1="${x(tt)}" y1="${axisY}" x2="${x(tt)}" y2="${axisY + 5}" stroke="#c9c0ae" stroke-width="1"/>`;
-    if (tt % 60 === 0 && tt > lo + 35 && tt < hi - 35) {
-      svg += `<text x="${x(tt)}" y="${axisY + 19}" text-anchor="middle" font-size="11" fill="#6f695d" style="${mono}">${fmtMin(tt)}</text>`;
-    }
-  }
-  svg += `<text x="${X0}" y="${axisY + 19}" text-anchor="start" font-size="11" fill="#6f695d" style="${mono}">${fmtMin(lo)}</text>`;
-  svg += `<text x="${X1}" y="${axisY + 19}" text-anchor="end" font-size="11" fill="#6f695d" style="${mono}">${fmtMin(hi)}</text>`;
-  const aria = rows.map((r) => `${r.label} ${r.value}`).join("; ") +
-    (hasOverlap ? `; ${t("overlap")} ${finding.overlap}` : "");
-  return `<div class="sub-block"><p class="sub-label"><span>${esc(t("timeline"))}</span></p>` +
-    `<div class="timeline-wrap"><svg class="timeline-svg" viewBox="0 0 640 ${H}" width="100%" role="img" aria-label="${esc(aria)}">${svg}</svg></div></div>`;
-}
-
-// Every finding type core emits lands in exactly one group; anything
-// unrecognised (including type "unknown" and unconfirmed_overlap) falls
-// into the unknown group — a finding is never silently dropped.
-function groupOf(finding) {
-  if (finding.type === "confirmed_conflict") return "confirmed_conflict";
-  if (finding.type === "evidence_gap") return "evidence_gap";
-  if (finding.type === "needs_human_judgement" || finding.type === "overlap_needs_rule") {
-    return "needs_human";
-  }
-  return "unknown";
-}
-
-// Evidence roles are derived only from the finding kind and the
-// evidence order core.js constructs (see the checkers there); when the
-// order does not determine a role, none is shown — never invented.
-function evidenceRole(f, index) {
-  switch (f.kind) {
-    case "audience_overlap":
-      return ["promise", "conflicting", "rule"][index] || null;
-    case "booked_space_conflict":
-      return ["conflicting", "rule"][index] || null;
-    case "access_promise_conflict":
-    case "access_promise_chain_incomplete":
-      return index === 0 ? "promise" : index === 1 ? "rule" : "gap";
-    case "dependency_evidence_gap":
-    case "dependency_chain_incomplete":
-    case "access_operability_gap":
-    case "access_operability_chain_incomplete":
-      return "gap";
-    default:
-      return f.type === "evidence_gap" ? "gap" : null;
-  }
-}
-
-function nextActionHtml(f, state) {
-  const actions = STRINGS[lang].nextActions || STRINGS.en.nextActions;
-  const text = state === "closed"
-    ? actions.closed(f.closedAt ? fmtDate(f.closedAt) : null)
-    : actions[state];
-  if (!text) return "";
-  return `<p class="next-action"><span class="next-label">${esc(t("next"))}</span> ${esc(text)}</p>`;
-}
-
 function downgradeHtml(f) {
   if (f.type !== "unconfirmed_overlap" || !f.downgradeReason) return "";
   const text = f.downgradeReason === "unknown_share_above_threshold"
     ? t("downgradeUnknownGate")
     : `${t("downgradeLabel")}: ${f.downgradeReason}`;
-  return `<p class="downgrade-note"><span class="next-label">${esc(t("downgradeLabel"))}</span> ${esc(text)}</p>`;
+  return `<p class="downgrade-note"><span class="next-label">${esc(t("downgradeLabel"))}</span>${esc(text)}</p>`;
 }
-
 function findingHtml(f) {
   const group = groupOf(f);
   const state = f.closureState || "open";
@@ -844,7 +1028,7 @@ function findingHtml(f) {
         : `<span class="issue-key">${esc(t("remediation", f.remediationIssueKey))}</span>`)
     : "";
   const overlap = f.overlap
-    ? ` — <span class="entity-overlap">${esc(f.overlap)}</span>` : "";
+    ? ` — <span class="entity-overlap ${group}">${esc(f.overlap)}</span>` : "";
   return `<article class="finding ${group}">
     <div class="finding-no">${esc(f.findingId)}</div>
     <div class="finding-body">
@@ -864,7 +1048,8 @@ function findingHtml(f) {
   </article>`;
 }
 
-// Coverage facts shared by the rail summary and the main-column lede.
+// --- Verdict + coverage ---------------------------------------------
+// Coverage facts shared by the verdict strip and the rail summary.
 function coverageFacts(run) {
   const cov = run.coverage || {};
   const attempted = cov.totalDocumentsAttempted ?? (cov.documents || []).length;
@@ -883,17 +1068,6 @@ function coverageFacts(run) {
   if (cov.unknownGateFired) reasons.push(t("reasonUnknownGate"));
   return { line, reasons };
 }
-
-function groupCounts(run) {
-  const counts = { confirmed_conflict: 0, evidence_gap: 0, needs_human: 0, unknown: 0 };
-  for (const f of run.findings || []) counts[groupOf(f)] += 1;
-  return counts;
-}
-
-// First-glance verdict: the answer before the audit trail. Confirmed
-// conflicts lead with entity + overlap; coverage is demoted to a
-// status line here and a document list below.
-
 // Denominator ticks: one block per attempted document — solid = read
 // with claims, hollow = read with none, amber hatch = failed read.
 // Unknown share is a footnote bar with the 20% gate tick, never a score.
@@ -903,25 +1077,24 @@ function coverageTicksHtml(run) {
   const failed = cov.failedDocuments ?? (run.failures || []).length;
   const attempted = cov.totalDocumentsAttempted ?? (docs.length + failed);
   if (!attempted) return "";
-  let blocks = "";
+  const ingested = cov.ingestedDocuments ?? docs.length;
+  let blocks;
   if (docs.length) {
     blocks = docs.map((d) =>
       `<span class="tick ${d.claims > 0 ? "tick-read" : "tick-empty"}" title="${esc(d.title || d.docId || "")}"></span>`).join("");
   } else {
-    const ingested = cov.ingestedDocuments ?? Math.max(0, attempted - failed);
     blocks = Array.from({ length: ingested }, () => `<span class="tick tick-read"></span>`).join("");
   }
   blocks += Array.from({ length: failed }, () => `<span class="tick tick-failed"></span>`).join("");
   const share = Math.max(0, Math.min(1, cov.unknownShare || 0));
   const pct = Math.round(share * 100);
   const gate = cov.unknownGateFired ? " gate-fired" : "";
-  return `<div class="coverage-ticks${gate}" role="img" aria-label="${esc(t("coverageTicks", cov.ingestedDocuments ?? docs.length, attempted))}">` +
+  const caption = t("tickCaption", ingested, attempted, cov.totalClaims ?? 0, pct);
+  return `<div class="coverage-ticks${gate}" role="img" aria-label="${esc(caption)}">` +
     `<span class="tick-row">${blocks}</span>` +
-    `<span class="tick-caption">${esc(t("coverageTicks", cov.ingestedDocuments ?? docs.length, attempted))}` +
-    ` · ${cov.totalClaims ?? 0} claims · ${pct}% unknown</span>` +
-    `<span class="unknown-bar" title="${esc(t("unknownGateTick"))}"><span class="unknown-fill" style="width:${Math.round(share * 100)}%"></span><span class="unknown-gate"></span></span></div>`;
+    `<span class="tick-caption">${esc(caption)}</span>` +
+    `<span class="unknown-bar" title="${esc(t("unknownGateTick"))}"><span class="unknown-fill" style="width:${pct}%"></span><span class="unknown-gate"></span></span></div>`;
 }
-
 function incompleteWhat(run) {
   const cov = run.coverage || {};
   const names = [
@@ -930,7 +1103,9 @@ function incompleteWhat(run) {
   ].filter(Boolean);
   return names.length ? names.join("; ") : "";
 }
-
+// First-glance verdict: one counting statement, nothing more — no
+// score, and no implication about anything the review did not check.
+// Confirmed conflicts lead; coverage is demoted to a status line.
 function verdictStrip(run) {
   if (!run.coverageStatus) {
     return `<section class="verdict"><p class="section-label"><span>${esc(t("verdictLabel"))}</span></p>` +
@@ -943,8 +1118,6 @@ function verdictStrip(run) {
   const confirmed = (run.findings || []).filter((f) => groupOf(f) === "confirmed_conflict");
   const complete = run.coverageStatus === "complete";
   const { line, reasons } = coverageFacts(run);
-  // One counting statement, nothing more: no score, and no implication
-  // about anything the review did not check.
   const parts = ["confirmed_conflict", "evidence_gap", "needs_human", "unknown"]
     .filter((k) => counts[k] > 0)
     .map((k) => {
@@ -971,21 +1144,20 @@ function verdictStrip(run) {
     (!complete ? `<p class="next-step"><span class="next-label">${esc(t("nextLabel"))}</span>${esc(t("nextIncomplete", incompleteWhat(run)))}</p>` : "") +
     `</section>`;
 }
-
-// Secondary coverage block: which documents, at which version, with how
-// many accepted claims — the denominator behind the verdict.
+// Secondary coverage block: which documents, at which version, with
+// how many accepted claims — the denominator behind the verdict.
 function coverageBlock(run) {
   if (!run.coverageStatus) return "";
   const docs = (run.coverage && run.coverage.documents) || [];
   if (!docs.length) return "";
-  const rows = docs.map((d) =>
-    `<li><span class="doc-title">${esc(d.title || d.docId || t("unknownDocument"))}</span>` +
-    `<span class="doc-meta">${d.version != null && d.version !== "" ? `v${esc(d.version)} · ` : ""}${esc(t("docClaims", d.claims ?? 0))}</span></li>`
-  ).join("");
+  const rows = docs.map((d) => {
+    const version = versionLabel(d.version);
+    return `<li><span class="doc-title">${esc(d.title || d.docId || t("unknownDocument"))}</span>` +
+      `<span class="doc-meta">${version ? `${esc(version)} · ` : ""}${esc(t("docClaims", d.claims ?? 0))}</span></li>`;
+  }).join("");
   return `<section class="coverage-docs"><p class="sub-label"><span>${esc(t("documentsRead"))}</span></p>` +
     `<ul class="doc-list">${rows}</ul></section>`;
 }
-
 function railCoverage(run) {
   if (!run) return "";
   if (!run.coverageStatus) {
@@ -999,7 +1171,6 @@ function railCoverage(run) {
   return `<div class="rail-coverage"><p class="rail-head"><span>${esc(t("coverage"))}</span></p>` +
     `<div class="cov-status"><span class="dot ${complete ? "complete" : "incomplete"}"></span>${esc(frac)}</div></div>`;
 }
-
 function runHtml(run) {
   let body = verdictStrip(run) + coverageBlock(run);
   if (!run.findings.length && run.coverageStatus) {
@@ -1025,33 +1196,40 @@ function runHtml(run) {
   return body;
 }
 
-
-// Static timeline motif for the empty state: the demo's own shape
-// (staff-only bar, red overlap, 13:00 tick) in the board's graphic
-// language, so the first screen shows what a finding looks like.
+// --- Empty state: the judge path ------------------------------------
+// Hook first, the red-overlap motif under it, then the per-product
+// note prominently (wrong-product is a real first impression), then
+// the three steps and one copyable prompt. Not a wall of text.
 function emptyMotifHtml() {
-  const sans = "font-family:-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif";
-  const mono = "font-family:ui-monospace,'SF Mono',Menlo,Consolas,monospace";
   // Track 12:00–14:00 across x 8..552; 12:30=144, 13:00=280, 13:30=416.
+  const staff = svgText({
+    x: 8, y: 14, text: tMap("windows", "staffOnly"), maxWidth: 240, size: 10.5,
+    letterSpacing: 1.1, uppercase: true, fill: FIG.ink2,
+  }).svg;
+  const pub = svgText({
+    x: 552, y: 14, text: tMap("windows", "public"), maxWidth: 240, size: 10.5,
+    letterSpacing: 1.1, uppercase: true, anchor: "end", fill: FIG.ink2,
+  }).svg;
+  const tick = (x, text, fill) => svgText({
+    x, y: 56, text, maxWidth: 80, size: 11, mono: true, anchor: "middle", fill,
+  }).svg;
   return `<div class="empty-motif"><svg viewBox="0 0 560 64" width="100%" role="img" aria-label="${esc(t("emptyMotifLabel"))}">` +
-    `<line x1="8" y1="26" x2="552" y2="26" stroke="#e4ded2" stroke-width="1"/>` +
-    `<rect x="144" y="21.5" width="136" height="9" fill="#857a63"/>` +
-    `<rect x="280" y="20" width="136" height="12" fill="#b33a1f"/>` +
-    `<line x1="280" y1="12" x2="280" y2="40" stroke="#1c1b18" stroke-width="2"/>` +
-    `<rect x="276.5" y="5.5" width="7" height="7" fill="#1c1b18" transform="rotate(45 280 9)"/>` +
-    `<text x="144" y="56" text-anchor="middle" font-size="11" fill="#6f695d" style="${mono}">12:30</text>` +
-    `<text x="280" y="56" text-anchor="middle" font-size="11" fill="#1c1b18" style="${mono}">13:00</text>` +
-    `<text x="416" y="56" text-anchor="middle" font-size="11" fill="#b33a1f" style="${mono}">13:30</text>` +
-    `<text x="8" y="14" font-size="10.5" letter-spacing="1.1" fill="#57534a" style="${sans};text-transform:uppercase">${esc(tMap("windows", "staffOnly"))}</text>` +
-    `<text x="552" y="14" text-anchor="end" font-size="10.5" letter-spacing="1.1" fill="#57534a" style="${sans};text-transform:uppercase">${esc(tMap("windows", "public"))}</text>` +
+    staff + pub +
+    `<line x1="8" y1="26" x2="552" y2="26" stroke="${FIG.rule}"/>` +
+    `<rect x="144" y="21.5" width="136" height="9" fill="${FIG.bar}"/>` +
+    `<rect x="280" y="20" width="136" height="12" fill="${FIG.red}"/>` +
+    `<line x1="280" y1="12" x2="280" y2="40" stroke="${FIG.ink}" stroke-width="2"/>` +
+    `<rect x="276.5" y="5.5" width="7" height="7" fill="${FIG.ink}" transform="rotate(45 280 9)"/>` +
+    tick(144, "12:30", FIG.ink3) + tick(280, "13:00", FIG.ink) + tick(416, "13:30", FIG.red) +
     `</svg></div>`;
 }
-
 function emptyStateHtml() {
   return `<section class="empty-lede"><p class="section-label"><span>${esc(t("emptyLabel"))}</span></p>` +
-    `<p class="lede-status">${esc(t("emptyTitle"))}</p>` +
-    `<p>${esc(t("emptyIntro"))}</p>${emptyMotifHtml()}</section>` +
-    `<p class="empty-product-note">${esc(t("emptyProductNote"))}</p>` +
+    `<p class="empty-hook">${esc(t("emptyTitle"))}</p>` +
+    emptyMotifHtml() +
+    `<p class="empty-intro">${esc(t("emptyIntro"))}</p></section>` +
+    `<div class="empty-product-note"><p class="empty-product-head">${esc(t("emptyProductNoteLabel"))}</p>` +
+    `<p>${esc(t("emptyProductNote"))}</p></div>` +
     `<ol class="steps">` +
     t("emptySteps").map((s, i) =>
       `<li><span class="step-no">${i + 1}.</span><span>${s}</span></li>`).join("") +
@@ -1066,18 +1244,14 @@ function emptyStateHtml() {
     `<p class="empty-note">${esc(t("emptyNote"))}</p>`;
 }
 
+// --- Rail -------------------------------------------------------------
 function langToggleHtml() {
   return `<div class="lang-toggle" role="group" aria-label="Language">` +
-    `<button data-lang="en" class="${lang === "en" ? "active" : ""}" aria-pressed="${lang === "en"}">EN</button>` +
+    `<button type="button" data-lang="en" class="${lang === "en" ? "active" : ""}" aria-pressed="${lang === "en"}">EN</button>` +
     `<span class="lang-sep">|</span>` +
-    `<button data-lang="ja" class="${lang === "ja" ? "active" : ""}" aria-pressed="${lang === "ja"}">日本語</button></div>`;
+    `<button type="button" data-lang="ja" class="${lang === "ja" ? "active" : ""}" aria-pressed="${lang === "ja"}">日本語</button></div>`;
 }
-
-let dashboard = null;
-let selectedRunId = null;
-let loadError = null;
-
-function railHtml(runs, selected) {
+function railHtml(runs, selected, selectedRunId) {
   return `<aside class="rail">
       <p class="eyebrow">${esc(t("eyebrow"))}</p>
       <h1>Promise <br />to Place</h1>
@@ -1085,16 +1259,28 @@ function railHtml(runs, selected) {
       ${langToggleHtml()}
       <hr class="rail-rule" />
       ${runs.length ? `<nav class="run-list"><p class="rail-head"><span>${esc(t("runs"))}</span></p>${runs.map((r, i) =>
-        `<button class="run-entry${r.runId === selectedRunId ? " active" : ""}" data-run="${esc(r.runId)}"${r.runId === selectedRunId ? ' aria-current="true"' : ""}>` +
+        `<button type="button" class="run-entry${r.runId === selectedRunId ? " active" : ""}" data-run="${esc(r.runId)}"${r.runId === selectedRunId ? ' aria-current="true"' : ""}>` +
         `<span class="run-no">${pad2(i + 1)}</span>` +
         `<span><span class="run-label">${esc(r.label)}</span>` +
-        `<span class="run-date">${r.lastCheckedAt ? esc(fmtDate(r.lastCheckedAt)) : esc(t("notCheckedYet"))}</span></span></button>`
+        `<span class="run-date">${r.lastCheckedAt ? esc(fmtRunDate(r.lastCheckedAt)) : esc(t("notCheckedYet"))}</span></span></button>`
       ).join("")}</nav>` : ""}
       ${railCoverage(selected)}
     </aside>`;
 }
 
-function render() {
+// ------------------------------------------------------------------
+// 6. State, render, bootstrap. DOM access lives only below this
+// line and is guarded, so node can import the helpers/renderers.
+// @forge/bridge is loaded dynamically for the same reason; esbuild
+// folds it into the single-file bundle.
+// ------------------------------------------------------------------
+let dashboard = null;
+let selectedRunId = null;
+let loadError = null;
+let invokeBridge = null;
+const polledPending = new Set();
+
+function render(app) {
   document.documentElement.lang = lang === "ja" ? "ja" : "en";
   const runs = (dashboard && dashboard.runs) || [];
   if (runs.length && !runs.some((r) => r.runId === selectedRunId)) {
@@ -1103,29 +1289,26 @@ function render() {
   const selected = runs.find((r) => r.runId === selectedRunId) || null;
   const main = loadError
     ? `<div class="main"><div class="error-box"><p class="section-label"><span>${esc(t("emptyLabel"))}</span></p>` +
-      `<p class="lede-status">${esc(t("errorTitle"))}</p>` +
+      `<p class="error-title">${esc(t("errorTitle"))}</p>` +
       `<p>${esc(loadError)}</p>` +
       `<p class="next-step"><span class="next-label">${esc(t("nextLabel"))}</span>` +
-      `<button class="text-action" data-action="refresh">${esc(t("retry"))}</button></p></div></div>`
+      `<button type="button" class="text-button" data-refresh>${esc(t("retry"))}</button></p></div></div>`
     : `<div class="main">` +
       (selected ? runHtml(selected) : emptyStateHtml()) +
       `<p class="footer-note">${esc(t("footer"))}</p></div>`;
-  app.innerHTML = `<div class="shell">${railHtml(runs, selected)}${main}</div>`;
+  app.innerHTML = `<div class="shell">${railHtml(runs, selected, selectedRunId)}${main}</div>`;
   app.querySelectorAll(".run-entry").forEach((entry) => {
-    entry.addEventListener("click", () => { selectedRunId = entry.dataset.run; render(); });
-  });
-  app.querySelectorAll("[data-action='refresh']").forEach((btn) => {
-    btn.addEventListener("click", () => loadDashboard());
+    entry.addEventListener("click", () => { selectedRunId = entry.dataset.run; render(app); });
   });
   app.querySelectorAll(".lang-toggle button").forEach((btn) => {
     btn.addEventListener("click", () => {
-      lang = btn.dataset.lang;
+      setLang(btn.dataset.lang);
       try { window.localStorage.setItem("ptp-lang", lang); } catch (e) { /* fail silently */ }
-      render();
+      render(app);
     });
   });
   app.querySelectorAll("[data-refresh]").forEach((btn) => {
-    btn.addEventListener("click", () => { loadDashboard(); });
+    btn.addEventListener("click", () => { loadDashboard(app); });
   });
   app.querySelectorAll("[data-copy-prompt]").forEach((btn) => {
     btn.addEventListener("click", async () => {
@@ -1148,29 +1331,52 @@ function render() {
   });
 }
 
-const polledPending = new Set();
-function loadDashboard() {
-  return invoke("getDashboard")
+function loadDashboard(app) {
+  return invokeBridge("getDashboard")
     .then((data) => {
-      dashboard = data; loadError = null; render();
+      dashboard = data; loadError = null; render(app);
       const runs = (data && data.runs) || [];
       const pending = runs.find((r) => !r.coverageStatus);
       if (pending && !polledPending.has(pending.runId)) {
         polledPending.add(pending.runId);
-        setTimeout(loadDashboard, 15000);
+        setTimeout(() => loadDashboard(app), 15000);
       }
     })
     .catch((err) => {
       loadError = err && err.message ? err.message : String(err);
-      render();
+      render(app);
     });
 }
 
-// The timeline layout switches at 640px; re-render only when crossing it.
-let narrowTimeline = window.innerWidth <= 640;
-window.addEventListener("resize", () => {
-  const narrow = window.innerWidth <= 640;
-  if (narrow !== narrowTimeline) { narrowTimeline = narrow; render(); }
-});
+async function bootstrap() {
+  const app = document.getElementById("app");
+  if (!app) return;
+  // The timeline layout switches at 640px; re-render only crossing it.
+  let narrowTimeline = window.innerWidth <= 640;
+  window.addEventListener("resize", () => {
+    const narrow = window.innerWidth <= 640;
+    if (narrow !== narrowTimeline) { narrowTimeline = narrow; render(app); }
+  });
+  try {
+    const bridge = await import("@forge/bridge");
+    invokeBridge = bridge.invoke;
+  } catch (err) {
+    loadError = err && err.message ? err.message : String(err);
+    render(app);
+    return;
+  }
+  loadDashboard(app);
+}
+if (typeof document !== "undefined") {
+  bootstrap();
+}
 
-loadDashboard();
+export {
+  STRINGS, DEMO_PROMPT, FIG,
+  setLang, getLang, esc, fmtMin, fmtRunDate, versionLabel, parseWindow,
+  measureText, wrapSvgText, svgText,
+  groupOf, groupCounts, dedupeEvidence, rankEvidence, isProhibiting,
+  timelineHtml, dependencyFigureHtml, accessFigureHtml, figureHtml,
+  evidenceHtml, findingHtml, verdictStrip, coverageBlock, coverageTicksHtml,
+  runHtml, emptyStateHtml, emptyMotifHtml, railHtml,
+};

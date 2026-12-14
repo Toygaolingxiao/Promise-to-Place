@@ -169,9 +169,9 @@ function parseTimes(quote) {
 }
 
 const AUDIENCE_LEXICON = [
-  { re: /restricted to [^.]*\b(?:staff|personnel|crew)\b|\b(?:staff|employees|crew|authorized personnel|authorised personnel) only\b/i, value: "staff_only" },
-  { re: /closed to (?:the )?(?:public|attendees|guests)|not open to (?:the )?(?:public|attendees|guests)|no (?:public )?(?:access|admission)\b/i, value: "not_public" },
-  { re: /opens? to (?:the )?(?:public|attendees|guests|ticket holders)|doors open|public admission|admission (?:begins|starts)|attendees may enter/i, value: "public" },
+  { re: /restricted to [^.]*\b(?:staff|personnel|crew)\b|\b(?:staff|employees|crew|authorized personnel|authorised personnel)[- ]only\b|\bproduction[- ]staff[- ]only\b/i, value: "staff_only" },
+  { re: /closed to (?:the )?(?:public|attendees|guests|visitors)|not open to (?:the )?(?:public|attendees|guests|visitors)|no (?:public )?(?:access|admission)\b/i, value: "not_public" },
+  { re: /opens? to (?:the )?(?:public|attendees|guests|visitors|ticket holders)|doors open|public admission|(?:admission|entry) (?:begins|starts)|(?:attendees|visitors|guests) may enter/i, value: "public" },
 ];
 function parseAudience(quote) {
   for (const rule of AUDIENCE_LEXICON) {
@@ -200,10 +200,10 @@ function parseActivities(quote) {
 
 function parseAccessRule(quote) {
   const prohibitedUntil =
-    /must not|shall not|may not|not be opened|cannot be opened|do not (?:open|admit)|no (?:public )?(?:admission|access)|remains (?:locked|closed)/i.test(quote) &&
+    /must not|shall not|may not|not be opened|cannot be opened|do not (?:open|admit)|no (?:public )?(?:admission|access)|remains (?:locked|closed)|must remain (?:locked|closed)|will not open|not open to|kept closed|stay(?:s)? closed/i.test(quote) &&
     /until|before|only after/i.test(quote);
   const startsOnlyAfter = /starts only after|only after/i.test(quote);
-  const lockedByDefault = /remains locked|kept locked|stays locked|locked at all times/i.test(quote);
+  const lockedByDefault = /remains locked|kept locked|stays locked|locked at all times|locked throughout|locked by default|must remain locked|\bis locked\b[^.]*\bexcept\b/i.test(quote);
   const activities = parseActivities(quote);
   return {
     polarity: prohibitedUntil ? "prohibited_until" : lockedByDefault ? "locked_by_default" : startsOnlyAfter ? "starts_only_after" : "other",
@@ -342,32 +342,43 @@ function firstTimeAfter(quote, pattern) {
 // durations below all come from the quote text itself.
 function parseClaimSemantics(type, quote) {
   const q = String(quote || "");
-  const lower = q.toLowerCase();
   const times = parseTimes(q);
-  const setupDeadline = firstTimeAfter(
-    q,
-    /(?:set up|setup|tested|ready|installed)[^.]{0,120}?\b(?:before|by)\s+(?:(?:1[0-2]|0?[1-9])(?::[0-5]\d)?\s*[ap]\.?m\.?|(?:[01]?\d|2[0-3]):[0-5]\d)\b/i
-  );
-  const decisionDeadline = firstTimeAfter(
-    q,
-    /(?:decides|decision|switching|switch)[^.]{0,120}?\bby\s+(?:(?:1[0-2]|0?[1-9])(?::[0-5]\d)?\s*[ap]\.?m\.?|(?:[01]?\d|2[0-3]):[0-5]\d)\b/i
-  );
+  const TIME = String.raw`(?:(?:1[0-2]|0?[1-9])(?::[0-5]\d)?\s*[ap]\.?m\.?|(?:[01]?\d|2[0-3]):[0-5]\d)`;
+  // "setup must finish by T" / "installation complete no later than T" are
+  // the same leg as "set up before T"; a bare "finish by T" with no setup
+  // context is not.
+  const setupDeadline =
+    firstTimeAfter(q, new RegExp(String.raw`(?:set up|setup|installation|tested|ready|installed|operational)[^.]{0,120}?\b(?:before|by|no later than)\s+` + TIME + String.raw`\b`, "i")) ??
+    firstTimeAfter(q, new RegExp(String.raw`(?:set up|setup|installation)[^.]{0,100}?\b(?:finish(?:ed)?|complete[d]?)\b[^.]{0,60}?\b(?:before|by|no later than)\s+` + TIME + String.raw`\b`, "i"));
+  const decisionDeadline =
+    firstTimeAfter(q, new RegExp(String.raw`(?:decides?|decision|switching|switch)[^.]{0,120}?\bby\s+` + TIME + String.raw`\b`, "i")) ??
+    firstTimeAfter(q, new RegExp(String.raw`decision[^.]{0,60}?\bdeadline\b[^.]{0,40}?\b` + TIME + String.raw`\b`, "i"));
+  // Out-of-hours non-coverage, however phrased. A negated booking of the
+  // people who would do the work ("no engineer booked") is the same fact
+  // as "call-out not booked"; neither may double as a documented
+  // arrangement, so documentedArrangement excludes negated bookings.
+  const negatedBooking =
+    /\bnot (?:currently )?booked\b|\bunbooked\b|\bno (?:call[- ]?out|engineer|technician|supplier|cover(?:age)?)\b[^.]{0,40}\b(?:booked|arranged)\b|\bno (?:call[- ]?out|engineer|technician)\b[^.]{0,30}\bbooked\b/i.test(q);
   const noOutsideCoverage =
-    /outside those hours|outside (?:the|contracted|service) hours/i.test(q) &&
-    /not currently booked|not booked|no call[- ]?out|separate arrangement only/i.test(q);
+    (/outside those hours|outside (?:the|contracted|service) hours|out[- ]of[- ]hours|beyond (?:those|the|contracted|service) hours|after (?:contracted|service) hours/i.test(q) &&
+      /not currently booked|not booked|no call[- ]?out|separate arrangement|not covered|no cover(?:age)?\b/i.test(q)) ||
+    (/\bcall[- ]?out\b/i.test(q) && negatedBooking) ||
+    /\bno (?:engineer|technician|supplier) (?:is |has been )?booked\b/i.test(q);
   const documentedArrangement =
     !noOutsideCoverage &&
-    (/\b(?:booked|arranged|contracted)\b[^.]{0,100}\b(?:set up|setup|attend|install|test)\b/i.test(q) ||
-      /\b(?:technician|engineer|supplier)\b[^.]{0,80}\b(?:booked|arranged|scheduled|contracted)\b[^.]{0,80}\b(?:set up|setup|attend|install|test)\b/i.test(q)) &&
-    !/\bassume[sd]?\b/i.test(q);
+    !negatedBooking &&
+    (/\b(?:booked|arranged|contracted|confirmed)\b[^.]{0,100}\b(?:set up|setup|attend|install|test)\b/i.test(q) ||
+      /\b(?:technician|engineer|supplier)\b[^.]{0,80}\b(?:booked|arranged|scheduled|contracted|confirmed)\b[^.]{0,80}\b(?:set up|setup|attend|install|test)\b/i.test(q) ||
+      /\b(?:set up|setup|installation)\b[^.]{0,40}\b(?:is|has been|was)\b[^.]{0,20}\b(?:booked|arranged|confirmed)\b/i.test(q)) &&
+    !/\bassume[sd]?\b|\bassumption\b/i.test(q);
   return {
-    booked: /\bbooked\b|\breserved\b|\boccupied\b|\bin use\b|\bunavailable\b|\bnot available\b|closed for (?:a )?private/i.test(q),
+    booked: /\bbooked\b|\breserved\b|\boccupied\b|\bin use\b|\bunavailable\b|\bnot available\b|\bhired (?:out|by)\b|closed for (?:a )?private/i.test(q) && !negatedBooking,
     available:
       !/\bnot available\b|\bunavailable\b/i.test(q) &&
       /\bavailable\b|\bfree\b|\bvacant\b|\bopen for (?:booking|hire)\b/i.test(q),
     scheduledStart:
-      /\bscheduled to start\b|\b(?:starts?|begins?)\b[^.]{0,80}\b(?:in|at)\b|\bdoors open\b|\badmission (?:begins|starts)\b/i.test(q) && times.kind !== "none",
-    setupRequired: /\bset up\b|\bsetup\b|\binstalled\b|\btested\b/i.test(q),
+      (/\bscheduled to start\b|\b(?:starts?|begins?|opens?|moves?)\b[^.]{0,80}\b(?:in|at)\b|\bdoors open\b|\b(?:admission|entry) (?:begins|starts)\b/i.test(q)) && times.kind !== "none",
+    setupRequired: /\bset up\b|\bsetup\b|\binstalled\b|\binstallation\b|\btested\b/i.test(q),
     setupDeadline,
     decisionDeadline,
     assumed: /\bassume[sd]?\b|\bassumption\b/i.test(q),
@@ -375,15 +386,15 @@ function parseClaimSemantics(type, quote) {
     serviceWindow: type === "service_window" && times.kind === "interval",
     noOutsideCoverage,
     documentedArrangement,
-    requiresReadyBy: /\bmust be (?:ready|set up|installed|tested)\b|\bready by\b/i.test(q),
-    openThroughout: /\bopen throughout\b|\bopen at all times\b|\balways open\b|\bopen all day\b/i.test(q),
-    lockedByDefault: /remains locked|kept locked|stays locked|locked at all times/i.test(q),
-    deliveryException: /except during[^.]*deliver/i.test(q),
-    onlyAccess: /\bonly\b[^.]*\b(?:step-free|accessible) entrance\b|\bno alternative\b[^.]*\bentrance\b/i.test(q),
-    keyHolder: /\bkey\b[^.]*\b(?:held by|sits with)\b/i.test(q),
-    namedPersonMissing: /record the named person|name a key holder|named person[^.]*not (?:yet )?recorded/i.test(q),
-    noKeyRole: /does not cover[^.]*keys?\b|\bno key role\b|key holding is a [^.]*responsibility/i.test(q),
-    verificationOutstanding: /not yet done|still outstanding|confirm[^.]*usable end to end/i.test(q),
+    requiresReadyBy: /\bmust be (?:ready|set up|installed|tested|finished|complete)\b|\bready by\b|\bmust finish by\b/i.test(q),
+    openThroughout: /\bopen throughout\b|\bopen at all times\b|\balways open\b|\bopen all day\b|\bopen continuously\b|\bremains open throughout\b|\bopen for the whole\b/i.test(q),
+    lockedByDefault: /remains locked|kept locked|stays locked|locked at all times|locked throughout|locked by default|must remain locked|\bis locked\b[^.]*\bexcept\b/i.test(q),
+    deliveryException: /except (?:during|for)[^.]*deliver|only (?:opened|unlocked) for[^.]*deliver/i.test(q),
+    onlyAccess: /\b(?:only|sole)\b[^.]*\b(?:step-free|accessible) (?:entrance|route|access|entry)\b|\bno alternative\b[^.]*\b(?:entrance|route|access|entry)\b|\bonly (?:entrance|entry) with (?:step-free|accessible)\b/i.test(q),
+    keyHolder: /\bkeys?\b[^.]*\b(?:held by|sits with|is with|are with)\b|\bholds? the keys?\b|\bkey holder (?:is|will be)\b/i.test(q),
+    namedPersonMissing: /record the named person|name a key holder|named person[^.]*not (?:yet )?recorded|no named (?:key )?holder|named holder[^.]*not (?:yet )?(?:named|confirmed|recorded)|holder[^.]*still to be (?:named|confirmed)|key holder[^.]*to be (?:named|confirmed)/i.test(q),
+    noKeyRole: /does not cover[^.]*keys?\b|\bno key role\b|key holding is a [^.]*responsibility|\bhold no keys?\b|\b(?:volunteers?|guides?|stewards?)\b[^.]*\b(?:no keys?|do not hold|does not hold|not key holders?)\b/i.test(q),
+    verificationOutstanding: /not yet done|still outstanding|verification (?:is )?(?:still )?outstanding|not yet (?:verified|checked|confirmed)|still to be (?:verified|checked|confirmed)|awaiting (?:verification|inspection)|confirm[^.]*usable end to end/i.test(q),
     leadTimeMinutes: parseDurationMinutes(q),
   };
 }
@@ -1453,29 +1464,467 @@ function assessFindingRecheck({ freshCards, card, freshClaims, coverage } = {}) 
   };
 }
 
-// Deterministic safety net for the legs extractors most often drop:
-// contracted service hours and out-of-hours call-out terms. The model
-// reliably extracts the headline service hours (e.g. PA) and misses the
-// technician sentence after it, which silently degrades an evidence gap
-// to needs-human. Sentences are quoted verbatim and pass the same quote
-// gate as model claims; nothing is inferred beyond the sentence itself.
-function scanServiceWindowCandidates(text) {
-  const sentences = String(text || "").replace(/\s+/g, " ").match(/[^.!?]+[.!?]/g) || [];
+// ---------------------------------------------------------------------------
+// Server-first deterministic leg scanner.
+//
+// Extraction reliability must not depend on the model remembering every
+// leg of a chain: the legs below are the ones the checkers join on
+// (service windows, call-out terms, bookings, setup deadlines, moves,
+// decisions, assumptions, access promises/rules, key holding, doors and
+// staff-only intervals), and each is recognisable from the sentence
+// itself. The scanner is deliberately general — no scenario names — and
+// conservative: a candidate is emitted only when the sentence states the
+// leg, quoted as an exact slice of the document text (trimmed), so it
+// passes the same verbatim quote gate as a model claim. Entities come
+// from the sentence subject / table cell / object phrase, bounded in
+// length, with a generic fallback; a short form ("the kit") is expanded
+// to a longer name only when that longer name was already mentioned in
+// the same document and the expansion is unambiguous. Anything the
+// scanner cannot ground stays for the model / a human — alias joins are
+// still capped at needs-human by the checkers, never upgraded here.
+// ---------------------------------------------------------------------------
+function segmentDocument(src) {
+  const segments = [];
+  const lines = src.split("\n");
+  let offset = 0;
+  let proseStart = null;
+  let proseEnd = null;
+  const splitSentences = (slice) => {
+    const out = [];
+    let start = 0;
+    for (let i = 0; i < slice.length; i++) {
+      const ch = slice[i];
+      if (!".!?".includes(ch)) continue;
+      const before = slice.slice(Math.max(0, i - 12), i);
+      if (/\b(?:Mr|Mrs|Ms|Dr|Co|e\.g|i\.e)$/.test(before)) continue;
+      if (/\d$/.test(before) && /^\d/.test(slice.slice(i + 1))) continue;
+      const rest = slice.slice(i + 1);
+      if (rest && !/^\s+["'“”‘’(\[]?[A-Z0-9]/.test(rest) && !/^\s*$/.test(rest)) continue;
+      const sentence = slice.slice(start, i + 1).trim();
+      if (sentence) out.push(sentence);
+      start = i + 1;
+    }
+    const tail = slice.slice(start).trim();
+    if (tail) out.push(tail);
+    return out;
+  };
+  const flushProse = () => {
+    if (proseStart == null) return;
+    for (const quote of splitSentences(src.slice(proseStart, proseEnd))) {
+      segments.push({ quote, table: false });
+    }
+    proseStart = null;
+    proseEnd = null;
+  };
+  for (const line of lines) {
+    const lineStart = offset;
+    offset += line.length + 1;
+    const trimmed = line.trim();
+    if (!trimmed) { flushProse(); continue; }
+    if (/^#{1,4}\s/.test(trimmed)) { flushProse(); continue; }
+    if (/^\|/.test(trimmed)) {
+      flushProse();
+      if (!/^[\s|:-]+$/.test(trimmed)) segments.push({ quote: trimmed, table: true });
+      continue;
+    }
+    if (/^(?:[-*+]|\d+[.)])\s+/.test(trimmed)) {
+      flushProse();
+      for (const quote of splitSentences(trimmed)) segments.push({ quote, table: false });
+      continue;
+    }
+    if (proseStart == null) proseStart = lineStart;
+    proseEnd = lineStart + line.length;
+  }
+  flushProse();
+  return segments;
+}
+
+function scanLegCandidates(text) {
+  const src = String(text || "");
   const out = [];
+  const seen = new Set();
+  const registry = [];
   let lastServiceEntity = null;
-  for (const raw of sentences) {
-    const sentence = raw.trim();
-    if (/contracted hours/i.test(sentence) && parseTimes(sentence).kind === "interval") {
-      const subject = sentence.split(/\s+is serviced by\s+|\s*,?\s*whose contracted hours/i)[0]
-        .replace(/^the\s+/i, "").trim();
-      const entity = subject && subject.length <= 60 ? subject : "contracted service";
+  let lastContractedEntity = null;
+  let lastKeyBase = null;
+  let lastAccessEntity = null;
+
+  const cleanEntity = (raw) => {
+    if (!raw) return null;
+    let s = collapseWs(raw)
+      .replace(/^["'“”‘’(\[]+/, "")
+      .replace(/["'“”‘’)\].,;:]+$/, "")
+      .replace(/^(?:the|a|an|their|its|this|that)\s+/i, "")
+      .replace(/^(?:so|and|but|then)\s+/i, "")
+      .trim();
+    if (!s || s.length > 60) return null;
+    if (s.split(/\s+/).length > 7) return null;
+    if (/\d{1,2}:\d{2}/.test(s) || /[,;:]/.test(s)) return null;
+    if (/^(?:it|they|he|she|we|there|this|that|outside|call-out)$/i.test(s)) return null;
+    if (/\b(?:is|are|was|were|must|will|has|have|does|do|whose)\b/i.test(s)) return null;
+    if (!/[\p{L}]/u.test(s)) return null;
+    return s;
+  };
+  const register = (name) => {
+    const cleaned = cleanEntity(name);
+    if (cleaned && !registry.some((r) => normalizeEntity(r) === normalizeEntity(cleaned))) {
+      registry.push(cleaned);
+    }
+    return cleaned;
+  };
+  // Expand a short form to a longer name already mentioned in this
+  // document ("projection kit" -> the full kit name from the move
+  // sentence) only when exactly one best expansion exists.
+  const expand = (name) => {
+    const cleaned = cleanEntity(name);
+    if (!cleaned) return null;
+    const tokens = entityTokens(cleaned);
+    const candidates = registry.filter((r) => {
+      const rt = entityTokens(r);
+      return rt.length > tokens.length && tokens.every((t) => rt.includes(t));
+    });
+    if (!candidates.length) return cleaned;
+    candidates.sort((a, b) => entityTokens(a).length - entityTokens(b).length);
+    const best = candidates[0];
+    const tied = candidates.filter(
+      (c) => entityTokens(c).length === entityTokens(best).length &&
+        normalizeEntity(c) !== normalizeEntity(best)
+    );
+    return tied.length ? cleaned : best;
+  };
+  const mentioned = (analysis) =>
+    registry
+      .filter((r) => quoteContainsEntity(analysis, r))
+      .sort((a, b) => b.length - a.length)[0] || null;
+  const trimObject = (raw) => {
+    if (!raw) return null;
+    const cut = collapseWs(raw).split(
+      /\s+(?:using|held by|before|except|throughout|during|on festival day)\b|\s+at\s+\d|\s+by\s+(?:\d|the\b)|[,;]/i
+    )[0];
+    return cleanEntity(cut);
+  };
+  const stripActivitySuffix = (name) =>
+    name ? name.replace(/\s+(?:sound ?check|rehearsal|setup|set up|cleaning|inspection|training|filming|recording)$/i, "") : name;
+  const subjectEntity = (analysis) => {
+    const a = analysis.replace(/^if [^,]+,\s*/i, "");
+    const m = a.match(
+      /^(?:the\s+)?(.+?)\s+(?:is|are|was|were|remains|stays|keeps|provides|opens|must|will|has|have|does|do|runs|starts|begins|holds|hold|sits|decides|decide|moves|move|relocates|booked|reserved|occupied)\b/i
+    );
+    if (m) {
+      const clause = m[1].split(/[,;]/).pop();
+      const cleaned = cleanEntity(stripActivitySuffix(clause));
+      if (cleaned) return cleaned;
+    }
+    const cap = a.match(/^([A-Z][\w'’-]*(?:\s+(?:[A-Z][\w'’-]*|of|the|and|&)){0,5})\b/);
+    return cap ? cleanEntity(stripActivitySuffix(cap[1])) : null;
+  };
+  const tableEntity = (quote) => {
+    const cells = quote.split("|").map((c) => c.trim()).filter(Boolean);
+    for (const cell of cells) {
+      if (/^\d{1,2}:\d{2}/.test(cell)) continue;
+      if (/^\d+\s*(?:seats?|people|capacity)?$/i.test(cell)) continue;
+      const beforeColon = cell.includes(":") ? cell.split(":")[0] : cell;
+      const cleaned = cleanEntity(beforeColon);
+      if (cleaned) return cleaned;
+    }
+    return null;
+  };
+  const emit = (candidate) => {
+    if (!candidate || !candidate.entity || !candidate.quote) return false;
+    const key = [
+      candidate.type,
+      normalizeEntity(candidate.entity),
+      normalizeEntity(candidate.targetEntity || ""),
+      normalizeEntity(candidate.serviceEntity || ""),
+      normalizeEntity(candidate.quote),
+    ].join("|");
+    if (seen.has(key)) return false;
+    seen.add(key);
+    out.push(candidate);
+    return true;
+  };
+
+  for (const segment of segmentDocument(src)) {
+    const quote = segment.quote;
+    let analysis = collapseWs(quote)
+      .replace(/^(?:[-*+]|\d+[.)])\s+/, "")
+      .replace(/^>\s*/, "");
+    if (!segment.table) {
+      // Drop a leading "Label:" prefix (Description:, Purpose:, ...) for
+      // analysis only; the quote itself stays verbatim.
+      const label = analysis.match(/^([A-Za-z][\w -]{0,24}):\s+(?=["'“‘A-Z])/);
+      if (label && !/\b(?:entrance|room|hall|gate|door|stage|kit|route)\b/i.test(label[1])) {
+        analysis = analysis.slice(label[0].length);
+      }
+    }
+    const sem = parseClaimSemantics("dependency", analysis);
+    const times = parseTimes(analysis);
+    const audience = parseAudience(analysis);
+    const rule = parseAccessRule(analysis);
+    const subject = segment.table ? tableEntity(quote) : subjectEntity(analysis);
+    const entityOr = (...fallbacks) => {
+      for (const f of fallbacks) {
+        const cleaned = f && expand(f);
+        if (cleaned) return cleaned;
+      }
+      return null;
+    };
+    let emittedSetup = false;
+    let emittedMove = false;
+    let emittedDoors = false;
+
+    // --- dependency / service legs -------------------------------------
+    const serviceHoursWording =
+      /(?:contracted|service) hours|hours of cover|cover(?:age)?\s+(?:runs|from|between)|serviced by[^.]*\bhours\b/i.test(analysis);
+    if (times.kind === "interval" && serviceHoursWording && !sem.documentedArrangement) {
+      let entity = null;
+      const servicedBy = analysis.match(/^(.+?)\s+is serviced by\b/i);
+      const hoursOf = analysis.match(/(?:^|,\s*)(?:the\s+|their\s+)?(.+?)\s+(?:contracted|service) hours\b/i);
+      if (servicedBy) entity = cleanEntity(servicedBy[1].split(/[,;]/).pop());
+      if (!entity && hoursOf && !/\bwhose\b/i.test(hoursOf[1])) {
+        entity = cleanEntity(hoursOf[1].split(/[,;]/).pop());
+      }
+      entity = entityOr(entity, subject, lastServiceEntity) || "contracted service";
+      register(entity);
       lastServiceEntity = entity;
-      out.push({ type: "service_window", entity, quote: sentence });
-    } else if (/call-out/i.test(sentence) && /not (currently )?booked|separate arrangement/i.test(sentence)) {
-      out.push({ type: "service_window", entity: lastServiceEntity || "call-out service", quote: sentence });
+      if (/contracted hours/i.test(analysis)) lastContractedEntity = entity;
+      emit({ type: "service_window", entity, serviceEntity: entity, quote });
+    }
+
+    if (sem.noOutsideCoverage) {
+      const entity =
+        mentioned(analysis) ||
+        (/outside (?:those|the|contracted)|contracted/i.test(analysis)
+          ? lastContractedEntity || lastServiceEntity
+          : lastServiceEntity || lastContractedEntity) ||
+        "call-out service";
+      emit({ type: "service_window", entity, serviceEntity: entity, quote });
+    }
+
+    if (sem.documentedArrangement) {
+      const object = analysis.match(
+        /(?:set up|setup|install|test)(?:\s+the)?\s+(.+?)(?:\s+in\s+(?:the\s+)?.+?)?(?:\s+from\s+\d|\s+before\s|\s+by\s+\d|,|;|\.|$)/i
+      );
+      const room = analysis.match(
+        /(?:set up|setup|install|test)[^.]*?\bin\s+(?:the\s+)?(.+?)(?:\s+from\s+\d|\s+before\s|\s+by\s+\d|,|;|\.|$)/i
+      );
+      const personSubject = subject && /\b(?:technician|engineer|supplier|team|leader|crew)\b/i.test(subject);
+      const entity =
+        entityOr(object && trimObject(object[1]), mentioned(analysis), personSubject ? null : subject, lastServiceEntity) ||
+        "documented arrangement";
+      register(entity);
+      const targetEntity = room ? register(trimObject(room[1])) : null;
+      emit({
+        type: "service_window",
+        entity,
+        serviceEntity: entity,
+        ...(targetEntity ? { targetEntity } : {}),
+        quote,
+      });
+    }
+
+    if (
+      times.kind === "interval" && sem.booked && !serviceHoursWording &&
+      !sem.documentedArrangement && !sem.noOutsideCoverage
+    ) {
+      const entity = entityOr(subject, mentioned(analysis)) || "booked space";
+      register(entity);
+      emit({ type: "availability", entity, quote });
+    }
+
+    if (sem.setupDeadline != null) {
+      let equipment = null;
+      const clauseSubject = analysis.match(
+        /(?:^|[,;]\s*(?:so\s+)?)(?:the\s+)?([^,;]+?)\s+must be (?:set up|installed|tested|ready)\b/i
+      );
+      const finishSubject = analysis.match(
+        /(?:^|[,;]\s*(?:so\s+)?)(?:the\s+)?([^,;]+?)\s+(?:setup\s+)?must (?:finish|be finished|be complete)\b/i
+      );
+      const object = analysis.match(
+        /(?:set up|install|test)(?:\s+the)?\s+(.+?)(?:\s+in\s+|\s+before\s|\s+by\s+\d|,|;|\.|$)/i
+      );
+      if (clauseSubject) equipment = cleanEntity(clauseSubject[1]);
+      if (!equipment && finishSubject) {
+        equipment = cleanEntity(finishSubject[1].replace(/\s+(?:setup|installation)$/i, ""));
+      }
+      if (!equipment && object) equipment = trimObject(object[1]);
+      if (equipment && /^(?:setup|installation|it)$/i.test(equipment)) equipment = null;
+      equipment = entityOr(equipment, mentioned(analysis), lastServiceEntity) || "setup equipment";
+      register(equipment);
+      const locationMatch =
+        analysis.match(/(?:scheduled to start|starts?|begins?)\s+in\s+(?:the\s+)?(.+?)(?:\s+at\s+\d|,|;|\.|$)/i) ||
+        analysis.match(/(?:set up|tested|installed|ready)[^.]*?\bin\s+(?:the\s+)?(.+?)(?:\s+before\s|\s+by\s+\d|\s+at\s+\d|,|;|\.|$)/i);
+      const targetEntity = locationMatch ? register(trimObject(locationMatch[1])) : null;
+      emittedSetup = emit({
+        type: "dependency",
+        entity: equipment,
+        serviceEntity: equipment,
+        ...(targetEntity ? { targetEntity } : {}),
+        ...(subject && normalizeEntity(subject) !== normalizeEntity(equipment)
+          ? { subject }
+          : {}),
+        quote,
+      });
+    }
+
+    if (sem.move) {
+      const dest = analysis.match(
+        /\b(?:moves?|moved|relocat\w*|transfers?)\s+(?:in)?to\s+(?:the\s+)?(.+?)(?:,|\s+using\b|\s+at\s+\d|\s+before\b|;|\.|$)/i
+      );
+      if (dest) {
+        const using = analysis.match(/\busing\s+(?:the\s+)?(.+?)(?:\s+held by\b|,|;|\.|$)/i);
+        const targetEntity = register(trimObject(dest[1]));
+        const serviceEntity = using ? register(trimObject(using[1])) : null;
+        const entity = entityOr(subject, mentioned(analysis)) || "moved programme";
+        register(entity);
+        emittedMove = emit({
+          type: "dependency",
+          entity,
+          ...(targetEntity ? { targetEntity } : {}),
+          ...(serviceEntity
+            ? { serviceEntity, dependsOn: [serviceEntity] }
+            : {}),
+          quote,
+        });
+      }
+    }
+
+    if (sem.decisionDeadline != null) {
+      const entity = entityOr(subject) || "decision";
+      emit({ type: "dependency", entity, quote });
+    }
+
+    if (sem.assumed && /(?:set up|setup|supplier|technician|engineer|arrangement|service)/i.test(analysis)) {
+      const object =
+        analysis.match(/\bassumes?\s+(?:that\s+)?(?:the\s+)?(.+?)\s+can be\s+(?:moved|set up|installed)\b/i) ||
+        analysis.match(/\bassumption\b[^.]*?(?:the\s+)?(.+?)\s+(?:will|can) be\s+(?:set up|installed)\b/i);
+      const entity =
+        entityOr(object && trimObject(object[1]), mentioned(analysis), lastServiceEntity) ||
+        "assumed arrangement";
+      register(entity);
+      emit({ type: "dependency", entity, serviceEntity: entity, quote });
+    }
+
+    // --- access legs ----------------------------------------------------
+    if (sem.openThroughout) {
+      const entity = entityOr(subject, mentioned(analysis), lastAccessEntity) || "entrance";
+      register(entity);
+      lastAccessEntity = entity;
+      emit({ type: "public_promise", entity, quote });
+    }
+
+    if (sem.lockedByDefault) {
+      const entity = entityOr(subject, mentioned(analysis), lastAccessEntity) || "entrance";
+      register(entity);
+      lastAccessEntity = entity;
+      emit({ type: "access_rule", entity, quote });
+    }
+
+    if (sem.onlyAccess) {
+      const entity = entityOr(subject, mentioned(analysis), lastAccessEntity) || "entrance";
+      register(entity);
+      lastAccessEntity = entity;
+      emit({ type: "access_rule", entity, quote });
+    }
+
+    if (sem.keyHolder) {
+      let base = null;
+      const forMatch = analysis.match(/\bkey\s+for\s+(?:the\s+)?(.+?)(?:\s+is\b|\s+sits\b|,|;|\.|$)/i);
+      const sitsMatch = analysis.match(/(?:^|[,;]\s*)(?:the\s+)?(.+?)\s+key\s+(?:sits|is held|is with)\b/i);
+      const holdsMatch = analysis.match(/\bholds?\s+the\s+key\s+for\s+(?:the\s+)?(.+?)(?:,|;|\.|$)/i);
+      if (forMatch) base = trimObject(forMatch[1]);
+      if (!base && sitsMatch) base = cleanEntity(sitsMatch[1].split(/[,;]/).pop());
+      if (!base && holdsMatch) base = trimObject(holdsMatch[1]);
+      base = entityOr(base, mentioned(analysis), lastAccessEntity, lastKeyBase) || "entrance";
+      register(base);
+      lastKeyBase = base;
+      lastAccessEntity = base;
+      emit({ type: "assignment", entity: `${base} key`, quote });
+    }
+
+    if (sem.namedPersonMissing) {
+      const forMatch = analysis.match(/\bkey holder\s+for\s+(?:the\s+)?(.+?)(?:,|;|\.|$)/i);
+      const base =
+        entityOr(forMatch && trimObject(forMatch[1]), mentioned(analysis), lastKeyBase, lastAccessEntity) ||
+        "entrance";
+      register(base);
+      lastKeyBase = base;
+      emit({ type: "assignment", entity: `${base} key`, quote });
+    }
+
+    if (sem.noKeyRole) {
+      const entity = entityOr(subject) || "visitor guides";
+      emit({ type: "assignment", entity, quote });
+    }
+
+    if (
+      sem.verificationOutstanding &&
+      /(?:route|entrance|access|step-free|usable|verification|inspection)/i.test(analysis)
+    ) {
+      const entity =
+        entityOr(subject, mentioned(analysis), lastKeyBase, lastAccessEntity) || "access route";
+      register(entity);
+      emit({ type: "dependency", entity, quote });
+    }
+
+    // --- time-overlap legs ---------------------------------------------
+    if (
+      audience === "public" && times.kind !== "none" &&
+      /(?:doors open|(?:admission|entry) (?:begins|starts)|opens? to\b|may enter)/i.test(analysis)
+    ) {
+      const entity = entityOr(subject, mentioned(analysis)) || "doors";
+      register(entity);
+      emittedDoors = emit({ type: "public_promise", entity, quote });
+    }
+
+    if (audience === "staff_only" && times.kind === "interval") {
+      const entity = entityOr(subject, mentioned(analysis)) || "staff-only use";
+      register(entity);
+      emit({ type: "time_use", entity, quote });
+    }
+
+    if (rule.polarity === "prohibited_until") {
+      const entity = entityOr(subject, mentioned(analysis), lastAccessEntity) || "entrance";
+      register(entity);
+      emit({ type: "access_rule", entity, quote });
+    }
+
+    // A scheduled start in a named space, when no setup/move/doors leg
+    // already carries this sentence.
+    if (
+      !emittedSetup && !emittedMove && !emittedDoors &&
+      sem.scheduledStart && times.kind !== "none" &&
+      /(?:scheduled to start|starts?|begins?)\b/i.test(analysis)
+    ) {
+      const locationMatch = analysis.match(
+        /(?:scheduled to start|starts?|begins?)\s+in\s+(?:the\s+)?(.+?)(?:\s+at\s+\d|,|;|\.|$)/i
+      );
+      if (locationMatch) {
+        const targetEntity = register(trimObject(locationMatch[1]));
+        const entity = entityOr(subject, mentioned(analysis)) || targetEntity || "scheduled use";
+        register(entity);
+        emit({
+          type: "time_use",
+          entity,
+          ...(targetEntity ? { targetEntity } : {}),
+          quote,
+        });
+      }
     }
   }
   return out;
+}
+
+// Back-compat wrapper: the original narrow scan (contracted hours +
+// call-out sentences) for callers that only want the service legs.
+function scanServiceWindowCandidates(text) {
+  return scanLegCandidates(text).filter((candidate) => {
+    const sentence = collapseWs(candidate.quote);
+    return (
+      (/contracted hours/i.test(sentence) && parseTimes(sentence).kind === "interval") ||
+      (/call-out/i.test(sentence) && /not (currently )?booked|separate arrangement/i.test(sentence))
+    );
+  });
 }
 
 // Server-rendered review report. The agent presents this text instead of
@@ -1582,4 +2031,4 @@ function buildReviewReport({ coverageStatus, coverage, failures, findings }) {
   return lines.join("\n").trim();
 }
 
-export { chunkText, verifyQuote, parseTimes, parseDate, datesCompatible, parseAudience, parseAccessRule, parseActivities, parseClaimSemantics, parseDurationMinutes, normalizeEntity, buildClaim, runChecks, fmtTime, decodeEntities, isUnknownClaim, applyUnknownGate, UNKNOWN_THRESHOLD, sha256Hex, findingContentHash, findingStillHolds, assessFindingRecheck, remediationIssueTextHash, summarizeActionPayloadForLog, entityMatch, entityAliasKey, quoteContainsEntity, buildReviewReport, decisionTextFor, scanServiceWindowCandidates };
+export { chunkText, verifyQuote, parseTimes, parseDate, datesCompatible, parseAudience, parseAccessRule, parseActivities, parseClaimSemantics, parseDurationMinutes, normalizeEntity, buildClaim, runChecks, fmtTime, decodeEntities, isUnknownClaim, applyUnknownGate, UNKNOWN_THRESHOLD, sha256Hex, findingContentHash, findingStillHolds, assessFindingRecheck, remediationIssueTextHash, summarizeActionPayloadForLog, entityMatch, entityAliasKey, quoteContainsEntity, buildReviewReport, decisionTextFor, scanServiceWindowCandidates, scanLegCandidates };
