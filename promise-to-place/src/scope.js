@@ -166,6 +166,25 @@ export function normalizeScopeInputs(input = {}) {
 
   const uniquePageIds = uniqueStrings(pageIds);
   const uniqueIssueKeys = uniqueStrings(issueKeys);
+  // Explicit ids are the exact scope the user named. A selector in the
+  // same call is the model re-deriving a container from those ids (live
+  // failure: 6 named pages + projectKey "PTP" ingested 13 documents).
+  // The selector is dropped, never expanded, and the correction is
+  // reported. Whole-space/project review stays available as a
+  // selector-only call, which is the separate opt-in.
+  if ((uniquePageIds.length || uniqueIssueKeys.length) && (spaceKey || projectKey)) {
+    for (const [field, value] of [["spaceKey", spaceKey], ["projectKey", projectKey]]) {
+      if (!value) continue;
+      corrections.push({
+        field,
+        from: value,
+        to: null,
+        detail: `${field} "${value}" was ignored because explicit document IDs were named in the same call; the review scope is exactly those named documents, not the whole ${field === "spaceKey" ? "space" : "project"}. Pass the selector alone, with no explicit IDs, for a whole-${field === "spaceKey" ? "space" : "project"} review.`,
+      });
+    }
+    spaceKey = "";
+    projectKey = "";
+  }
   return {
     ok: true,
     spaceKey: spaceKey || null,
@@ -723,9 +742,15 @@ export function normalizeQuoteForDedupe(quote) {
 
 export function mergeServerScanCandidates({ docs, claims, scanners, buildClaimFn } = {}) {
   const existing = claims || [];
-  const seen = new Set(
-    existing.map((c) => `${c.docId}|${normalizeQuoteForDedupe(c.quote)}`)
-  );
+  // Dedupe by document + quote + type + entity, NOT quote alone: a model
+  // claim quoting the right sentence under the wrong entity ("Community
+  // Room" for the projection kit's service window) must not suppress the
+  // server-scan leg that names the entity correctly — that suppression
+  // is what kept the B chain at needs-human live while the scanner alone
+  // proved the gap.
+  const scanKey = (docId, c) =>
+    `${docId}|${normalizeQuoteForDedupe(c.quote)}|${c.type || ""}|${normalizeQuoteForDedupe(c.entity || "")}`;
+  const seen = new Set(existing.map((c) => scanKey(c.docId, c)));
   const usedIds = new Set(existing.map((c) => c.claimId).filter(Boolean));
   const added = [];
   let candidates = 0;
@@ -744,7 +769,7 @@ export function mergeServerScanCandidates({ docs, claims, scanners, buildClaimFn
       for (const cand of found || []) {
         if (!cand || typeof cand !== "object" || !cand.quote) continue;
         candidates += 1;
-        const key = `${doc.docId}|${normalizeQuoteForDedupe(cand.quote)}`;
+        const key = scanKey(doc.docId, cand);
         if (seen.has(key)) {
           duplicates += 1;
           continue;

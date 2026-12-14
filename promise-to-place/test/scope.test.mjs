@@ -245,7 +245,7 @@ test("scan merge dedupes by docId+normalized quote, marks source", () => {
     { docId: "page-1", title: "A", version: "v1", docStatus: "current", text: "Doors open at 13:00. Hall closes at 21:00." },
     { docId: "issue-PTP-3", title: "B", version: null, docStatus: "superseded", text: "Doors open at 12:00." },
   ];
-  const claims = [{ claimId: "C-1", docId: "page-1", quote: "doors  open at 13:00" }];
+  const claims = [{ claimId: "C-1", docId: "page-1", type: "x", entity: "Hall", quote: "doors  open at 13:00" }];
   const scanner = (text) =>
     text.includes("13:00")
       ? [{ type: "x", entity: "Hall", quote: "Doors open at 13:00." },
@@ -265,4 +265,36 @@ test("normalizeQuoteForDedupe ignores case/ws/punctuation", () => {
     normalizeQuoteForDedupe("  Doors   open at 13:00. "),
     normalizeQuoteForDedupe("doors open at 13 00")
   );
+});
+
+// --- Live v8.11.0 regressions ---
+test("explicit IDs + projectKey: selector dropped, exact scope kept", () => {
+  const n = normalizeScopeInputs({
+    pageIdsJson: '["5570561","5603329","5636097","5668865","5537814","5701633"]',
+    issueKeysJson: '["PTP-3"]',
+    projectKey: "PTP",
+  });
+  assert.equal(n.ok, true);
+  assert.equal(n.projectKey, null);
+  assert.equal(n.hasSelector, false);
+  assert.equal(n.explicitDocIds.length, 7);
+  assert.match(n.corrections.at(-1).detail, /ignored because explicit/);
+});
+
+test("selector-only call still expands (whole-project opt-in)", () => {
+  const n = normalizeScopeInputs({ projectKey: "PTP" });
+  assert.equal(n.projectKey, "PTP");
+  assert.equal(n.hasSelector, true);
+});
+
+test("scan leg survives model claim quoting same sentence, wrong entity", () => {
+  const docs = [{ docId: "page-8", title: "Supplier", version: "v2", docStatus: "current",
+    text: "The kit is serviced by a technician, whose contracted hours are 09:00 to 13:00." }];
+  const claims = [{ claimId: "C-1", docId: "page-8", type: "service_window", entity: "Community Room",
+    quote: "The kit is serviced by a technician, whose contracted hours are 09:00 to 13:00." }];
+  const scanner = () => [{ type: "service_window", entity: "backup projection kit",
+    quote: "The kit is serviced by a technician, whose contracted hours are 09:00 to 13:00." }];
+  const r = mergeServerScanCandidates({ docs, claims, scanners: [scanner], buildClaimFn: stubBuild });
+  assert.equal(r.added.length, 1);
+  assert.equal(r.duplicates, 0);
 });

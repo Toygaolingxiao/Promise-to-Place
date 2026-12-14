@@ -1121,6 +1121,130 @@ function checkGenericOverlaps(usable, specificFindings) {
   return [...merged.values()];
 }
 
+// ---------------------------------------------------------------------------
+// Finding dedupe at checker output. Model claims and server-scan claims
+// describe the same contradiction under name variants ("Main Hall" /
+// "Main Hall The Main Hall", "east entrance key" / "entrance key" /
+// an issue key), and partial-chain findings restate a gap the full chain
+// already proved. One finding per shape + canonical entity + window,
+// evidence unioned; the stronger verdict wins and alias evidence never
+// upgrades itself by folding into an exact finding of a different shape.
+// ---------------------------------------------------------------------------
+function canonicalEntityKey(entity) {
+  let tokens = entityAliasKey(entity).split(" ").filter(Boolean);
+  // "east entrance key" / "entrance key": the key is the mechanism, not
+  // a different entrance.
+  if (tokens.length > 1 && tokens[tokens.length - 1] === "key") tokens.pop();
+  // "main hall the main hall": a repeated name phrase is one entity.
+  for (let n = Math.floor(tokens.length / 2); n >= 1; n--) {
+    const head = tokens.slice(0, n).join(" ");
+    const tail = tokens.slice(tokens.length - n).join(" ");
+    const middle = tokens.slice(n, tokens.length - n);
+    if (head === tail && middle.every((t) => ["the", "a", "an"].includes(t))) {
+      tokens = tokens.slice(0, n);
+      break;
+    }
+  }
+  return tokens.join(" ");
+}
+
+function parseOverlapRange(overlap) {
+  const m = String(overlap || "").match(/(\d{1,2}):(\d{2})\s*[–—-]\s*(\d{1,2}):(\d{2})/);
+  if (!m) return null;
+  return [Number(m[1]) * 60 + Number(m[2]), Number(m[3]) * 60 + Number(m[4])];
+}
+
+const FINDING_STRENGTH = {
+  confirmed_conflict: 0,
+  evidence_gap: 1,
+  unconfirmed_overlap: 2,
+  overlap_needs_rule: 3,
+  needs_human_judgement: 4,
+};
+const CHAIN_FAMILIES = [
+  ["dependency_evidence_gap", "dependency_chain_incomplete"],
+  ["access_promise_conflict", "access_promise_chain_incomplete"],
+  ["access_operability_gap", "access_operability_chain_incomplete"],
+];
+
+function findingsAreDuplicates(a, b) {
+  const rangeA = parseOverlapRange(a.overlap);
+  const rangeB = parseOverlapRange(b.overlap);
+  const rangesIntersect = rangeA && rangeB && rangeA[0] < rangeB[1] && rangeB[0] < rangeA[1];
+  const sameWindow = a.overlap === b.overlap || rangesIntersect;
+  if (!sameWindow) return false;
+  const keyA = canonicalEntityKey(a.entity);
+  const keyB = canonicalEntityKey(b.entity);
+  const entitySame = keyA && keyB && (keyA === keyB || entityMatch(keyA, keyB));
+  const evidenceA = new Set(a.evidence || []);
+  const shared = (b.evidence || []).filter((id) => evidenceA.has(id)).length;
+  const evidenceMostlyShared =
+    shared >= 2 && shared >= Math.min(evidenceA.size, (b.evidence || []).length) / 3;
+  // Same shape, same entity (or mostly the same evidence under a name
+  // variant such as an issue key), same window: one finding.
+  if (a.kind === b.kind && (entitySame || evidenceMostlyShared)) return true;
+  // A proved chain supersedes its partial-chain restatement at the same
+  // deadline/window, whatever entity name each was filed under.
+  for (const [full, partial] of CHAIN_FAMILIES) {
+    if ((a.kind === full && b.kind === partial) || (a.kind === partial && b.kind === full)) {
+      if (entitySame || evidenceMostlyShared || a.overlap === b.overlap) return true;
+    }
+  }
+  // Generic overlap restating a specific finding about the same entity
+  // and window adds nothing.
+  if ((a.kind === "generic_overlap") !== (b.kind === "generic_overlap") && entitySame) return true;
+  return false;
+}
+
+function mergeFindings(a, b, claims) {
+  const strength = (f) => FINDING_STRENGTH[f.type] ?? 9;
+  const [strong, weak] = strength(a) <= strength(b) ? [a, b] : [b, a];
+  const rangeA = parseOverlapRange(a.overlap);
+  const rangeB = parseOverlapRange(b.overlap);
+  let overlap = strong.overlap;
+  if (rangeA && rangeB && a.kind === b.kind) {
+    const start = Math.max(rangeA[0], rangeB[0]);
+    const end = Math.min(rangeA[1], rangeB[1]);
+    if (start < end) overlap = `${fmtTime(start)}–${fmtTime(end)}`;
+  }
+  // Display name: the shorter canonical name ("Main Hall", not
+  // "Main Hall The Main Hall"); keep the strong finding's otherwise.
+  // Display name: a service-window entity ("backup projection kit")
+  // beats the room it is set up in; otherwise the shorter canonical
+  // name ("Main Hall", not "Main Hall The Main Hall").
+  const serviceNamed = (f) =>
+    (claims || []).some(
+      (c) => c.type === "service_window" && c.source === "server-scan" &&
+        entityMatch(c.entity, f.entity) === "exact"
+    );
+  const entity =
+    serviceNamed(weak) && !serviceNamed(strong)
+      ? weak.entity
+      : canonicalEntityKey(weak.entity).length < canonicalEntityKey(strong.entity).length &&
+          entityMatch(canonicalEntityKey(weak.entity), canonicalEntityKey(strong.entity))
+        ? weak.entity
+        : strong.entity;
+  return {
+    ...weak,
+    ...strong,
+    entity,
+    overlap,
+    evidence: uniqueIds([...(strong.evidence || []), ...(weak.evidence || [])]),
+    missing: strong.missing || weak.missing,
+    windows: { ...(weak.windows || {}), ...(strong.windows || {}) },
+  };
+}
+
+function dedupeFindings(findings, claims) {
+  const merged = [];
+  for (const finding of findings) {
+    const index = merged.findIndex((f) => findingsAreDuplicates(f, finding));
+    if (index === -1) merged.push({ ...finding, evidence: [...(finding.evidence || [])] });
+    else merged[index] = mergeFindings(merged[index], finding, claims);
+  }
+  return merged;
+}
+
 function runChecks(claims) {
   const usable = claims.filter((c) => c.docStatus === "current" || !c.docStatus);
   const specific = [
@@ -1131,13 +1255,7 @@ function runChecks(claims) {
     ...checkAccessOperabilityGaps(usable),
   ];
   const findings = [...specific, ...checkGenericOverlaps(usable, specific)];
-  const seen = new Set();
-  const deduped = findings.filter((f) => {
-    const key = `${f.kind || f.type}|${f.type}|${entityAliasKey(f.entity)}|${f.entityMatch || "exact"}|${f.overlap}|${[...f.evidence].sort().join(",")}`;
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
+  const deduped = dedupeFindings(findings, usable);
   const priority = {
     confirmed_conflict: 0,
     evidence_gap: 1,
@@ -2031,4 +2149,4 @@ function buildReviewReport({ coverageStatus, coverage, failures, findings }) {
   return lines.join("\n").trim();
 }
 
-export { chunkText, verifyQuote, parseTimes, parseDate, datesCompatible, parseAudience, parseAccessRule, parseActivities, parseClaimSemantics, parseDurationMinutes, normalizeEntity, buildClaim, runChecks, fmtTime, decodeEntities, isUnknownClaim, applyUnknownGate, UNKNOWN_THRESHOLD, sha256Hex, findingContentHash, findingStillHolds, assessFindingRecheck, remediationIssueTextHash, summarizeActionPayloadForLog, entityMatch, entityAliasKey, quoteContainsEntity, buildReviewReport, decisionTextFor, scanServiceWindowCandidates, scanLegCandidates };
+export { chunkText, verifyQuote, parseTimes, parseDate, datesCompatible, parseAudience, parseAccessRule, parseActivities, parseClaimSemantics, parseDurationMinutes, normalizeEntity, buildClaim, runChecks, fmtTime, decodeEntities, isUnknownClaim, applyUnknownGate, UNKNOWN_THRESHOLD, sha256Hex, findingContentHash, findingStillHolds, assessFindingRecheck, remediationIssueTextHash, summarizeActionPayloadForLog, entityMatch, entityAliasKey, quoteContainsEntity, buildReviewReport, decisionTextFor, scanServiceWindowCandidates, scanLegCandidates, dedupeFindings, canonicalEntityKey };

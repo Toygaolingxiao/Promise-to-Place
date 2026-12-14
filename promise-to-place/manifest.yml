@@ -108,8 +108,11 @@ modules:
         then ingest-scope with the page IDs and issue keys seed-demo-data
         returned (all of them for the whole demo, or the named subset for
         one scene) — do not rely on search indexing having caught up with
-        just-created pages. Use spaceKey/projectKey search for an existing
-        space or project the user names.
+        just-created pages. Use spaceKey/projectKey search only when the
+        user names a whole space or project and no explicit IDs: never
+        pass a selector together with explicit page IDs / issue keys
+        (the server ignores the selector then, and the scope is exactly
+        the named documents).
         Only fall back to one-by-one ingest for a single named document.
         If ingest-scope returns partial, scopeFailures, failures, or
         missingExpectedDocuments, tell the user exactly which expected
