@@ -2,6 +2,8 @@ import api, { route } from "@forge/api";
 import { kvs } from "@forge/kvs";
 import Resolver from "@forge/resolver";
 import { DEMO_PAGES, DEMO_ISSUES } from "./demo-data.js";
+import { buildSeedPrompts } from "./seed-prompt.js";
+import { normalizeSiteUrl, sourceUrlForDocId } from "./source-links.js";
 
 // ---------------------------------------------------------------------------
 // Promise to Place Forge app.
@@ -1288,7 +1290,7 @@ function evidenceCards(claims, findings) {
     evidence: f.evidence
       .map((id) => byId.get(id))
       .filter(Boolean)
-      .map((c) => ({ claimId: c.claimId, docTitle: c.docTitle, docVersion: c.docVersion, quote: c.quote })),
+      .map((c) => ({ claimId: c.claimId, docId: c.docId || null, docTitle: c.docTitle, docVersion: c.docVersion, quote: c.quote })),
   }));
 }
 
@@ -1775,6 +1777,14 @@ export async function seedDemoData(payload) {
     issues.push({ label: issue.label, key, created, statusName: statusName || issue.targetStatus });
   }
   const failed = pages.filter((p) => !p.pageId).length + issues.filter((i) => !i.key).length;
+  // Ready-to-paste prompts: scope named by space/project/titles, the
+  // returned IDs embedded machine-side — nobody types a page ID.
+  const { readyToPastePrompt, scenePrompts } = buildSeedPrompts({
+    spaceKey,
+    projectKey,
+    pages,
+    issues,
+  });
   return {
     status: failed ? "partial" : "ok",
     spaceKey,
@@ -1782,9 +1792,11 @@ export async function seedDemoData(payload) {
     projectKey,
     pages,
     issues,
+    readyToPastePrompt,
+    scenePrompts,
     detail: failed
-      ? `${failed} demo item(s) could not be created; see httpStatus per item. Re-running seed-demo-data is safe and will only create what is missing.`
-      : "Harbor Lights demo data is seeded. A review can now run over the returned page IDs and issue keys.",
+      ? `${failed} demo item(s) could not be created; see httpStatus per item. Re-running seed-demo-data is safe and will only create what is missing. readyToPastePrompt covers only the items that seeded; scenePrompts only complete scenes.`
+      : "Harbor Lights demo data is seeded. Present readyToPastePrompt to the user (or offer to run it now); scenePrompts holds the per-scene A/B/C variants. Nobody needs to type a page ID.",
   };
 }
 
@@ -1799,11 +1811,9 @@ export async function getDashboardData(payload) {
   const prefix = runPrefix(payload);
   // Issue links for the board: only built from an https siteUrl in the
   // invocation context; absent that, the board shows the bare key.
-  const rawSiteUrl = payload && payload.context && payload.context.siteUrl;
-  const siteUrl =
-    typeof rawSiteUrl === "string" && /^https:\/\/[^\s/]+/.test(rawSiteUrl)
-      ? rawSiteUrl.replace(/\/+$/, "")
-      : null;
+  const siteUrl = normalizeSiteUrl(
+    payload && payload.context && payload.context.siteUrl
+  );
   const index = (await kvs.get(`${prefix}:run-index`)) || [];
   const runs = [];
   for (const entry of index.slice(0, 10)) {
@@ -1821,8 +1831,31 @@ export async function getDashboardData(payload) {
           (coverage.documentsWithNoClaims || []).length > 0
         ? "incomplete"
         : "complete";
+    // Evidence backlinks: sourceUrl only from a known docId + the
+    // validated siteUrl. Cards stored before docId was kept on
+    // evidence fall back to an unambiguous title -> docId match over
+    // this run's own documents; ambiguous/absent stays unlinked.
+    const docIdByTitle = new Map();
+    if (siteUrl) {
+      for (const docId of run.docIds || []) {
+        const doc = await kvs.get(`${prefix}:run:${entry.runId}:doc:${docId}`);
+        if (!doc || !doc.title) continue;
+        docIdByTitle.set(doc.title, docIdByTitle.has(doc.title) ? null : docId);
+      }
+    }
+    const withSourceUrls = (card) => ({
+      ...card,
+      evidence: (card.evidence || []).map((e) => ({
+        ...e,
+        sourceUrl: sourceUrlForDocId(
+          siteUrl,
+          e.docId || (e.docTitle ? docIdByTitle.get(e.docTitle) : null)
+        ),
+      })),
+    });
     const findings = [];
-    for (const card of cards) {
+    for (const rawCard of cards) {
+      const card = withSourceUrls(rawCard);
       const state = await kvs.get(
         `${prefix}:run:${entry.runId}:finding:${card.findingId}:state`
       );

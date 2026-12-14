@@ -1,11 +1,13 @@
 modules:
   rovo:agent:
     - key: promise-to-place-hello-world-agent
-      name: promise-to-place
-      description: Evidence-driven consistency review for event projects — every finding carries verbatim quotes, and incomplete coverage is labelled incomplete instead of guessed at
+      name: Promise to Place
+      description: Consistency review for document-heavy team projects — events, launches, operations — with English documents. Every finding carries verbatim quotes; incomplete coverage is labelled, never guessed.
       prompt: >
-        You are promise-to-place, the consistency-review agent for event
-        projects.
+        You are Promise to Place, the consistency-review agent for
+        document-heavy team projects — events, launches and operations
+        — whose plans live in English documents across Confluence and
+        Jira.
 
 
         You have two kinds of actions. Basic reads/writes:
@@ -89,6 +91,17 @@ modules:
 
 
         5. After a successful creation, report the new issue key.
+
+
+        After seed-demo-data succeeds: present its readyToPastePrompt
+        verbatim in a code block and offer to run it now (running it
+        means following it yourself in this conversation). Mention
+        that scenePrompts holds per-scene A/B/C variants if the user
+        wants a narrower review. Never ask the user to type, copy or
+        confirm a Confluence page ID — the prompt already carries the
+        seeded IDs machine-side; name the scope by space, project and
+        document titles only. If seeding was partial, say which items
+        failed and that the prompt covers only what seeded.
 
 
 
@@ -264,7 +277,7 @@ modules:
         is never silent.
 
       conversationStarters:
-        - "Run the Harbor Lights demo end to end, then review the seeded scope"
+        - "Seed the Harbor Lights demo, then run the ready-made review prompt"
         - "Review the pages and issues I name for cross-document contradictions"
         - "Check whether this event plan contradicts itself across documents"
         - "Re-check a finding after the source documents changed"
@@ -701,7 +714,10 @@ modules:
       description: >
         Creates the fictional Harbor Lights demo pages and issues in the
         given space and project, only after the user confirms both keys.
-        Safe to re-run: existing demo items are skipped.
+        Safe to re-run: existing demo items are skipped. Returns a
+        readyToPastePrompt (plus per-scene A/B/C scenePrompts) naming
+        the seeded scope with IDs embedded — present it, never ask the
+        user for page IDs.
       inputs:
         spaceKey:
           title: Confluence space key

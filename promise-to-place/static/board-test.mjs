@@ -242,5 +242,38 @@ check("full run renders verdict first",
 check("full run has no vv", !/vv|vpage/.test(runRendered));
 check("no score/safe language", !/readiness score|\bsafe\b|compliant/i.test(runRendered));
 
+// --- Evidence backlinks + copy-prompt fallback ----------------------
+setLang("en");
+const linked = evidenceHtml({
+  findingId: "F-1", kind: "audience_overlap", type: "confirmed_conflict",
+  entity: "Main Hall", windows: {},
+  evidence: [
+    { quote: "Doors open at 13:00.", docTitle: "Public Programme", docVersion: "v3",
+      sourceUrl: "https://example.atlassian.net/wiki/pages/viewpage.action?pageId=42" },
+    { quote: "Check runs 12:30-13:30.", docTitle: "PTP-3 — Sound check", docVersion: null,
+      sourceUrl: "https://example.atlassian.net/browse/PTP-3" },
+    { quote: "No link known.", docTitle: "Orphan", docVersion: null, sourceUrl: null },
+    { quote: "Bad scheme.", docTitle: "Evil", docVersion: null, sourceUrl: "javascript:alert(1)" },
+  ],
+});
+check("evidence source links to Confluence page",
+  linked.includes('href="https://example.atlassian.net/wiki/pages/viewpage.action?pageId=42"'));
+check("evidence source links to Jira issue",
+  linked.includes('href="https://example.atlassian.net/browse/PTP-3"'));
+check("backlinks open safely", (linked.match(/rel="noopener noreferrer"/g) || []).length === 2);
+check("unknown source stays plain text", linked.includes('<div class="source">Orphan</div>'));
+check("non-https sourceUrl never rendered as link", !linked.includes("javascript:"));
+for (const l of ["en", "ja"]) {
+  setLang(l);
+  const html = emptyStateHtml();
+  check(`empty ${l} copy button labelled`, html.includes(STRINGS[l].copyPrompt));
+  check(`empty ${l} agent named Promise to Place`, html.includes("Promise to Place"));
+  check(`empty ${l} no old agent slug`, !html.includes("promise-to-place"));
+}
+check("copy uses clipboard API with select fallback",
+  appSrc.includes("navigator.clipboard.writeText") &&
+  appSrc.includes("selectNodeContents") &&
+  appSrc.includes('document.execCommand("copy")'));
+
 console.log(`board-test: ${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

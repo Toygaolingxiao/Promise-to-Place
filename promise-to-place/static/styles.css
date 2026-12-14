@@ -389,6 +389,10 @@ blockquote .source {
   margin-top: 7px; font-size: 11px; letter-spacing: 0.13em;
   text-transform: uppercase; color: var(--ink-3);
 }
+blockquote .source a.source-link {
+  color: inherit; text-decoration: underline; text-underline-offset: 3px;
+}
+blockquote .source a.source-link:hover { color: var(--ink); }
 /* facing pair: promise vs the deciding sentence */
 .facing-pair {
   display: grid; grid-template-columns: 1fr 34px 1fr; align-items: start;

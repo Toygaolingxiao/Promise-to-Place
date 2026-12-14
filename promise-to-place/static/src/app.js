@@ -83,13 +83,14 @@ const STRINGS = {
     missing: "Missing evidence",
     remediation: (key) => `Remediation ${key}`,
     unknownDocument: "Unknown document",
+    openSource: "Open source document",
     noFindingsComplete: "No contradiction of the kinds this engine checks was found in the named documents. That is not a statement that the plan is correct.",
     noFindingsIncomplete: "No finding is reported, but this review is incomplete.",
     emptyLabel: "Evidence board",
     emptyTitle: "Tasks green does not mean the plan holds.",
     emptyIntro: "This board shows the evidence behind each consistency review you run with the Promise to Place agent. To see it in action:",
     emptySteps: [
-      "Open <strong>Rovo Chat</strong> and ask the <strong>promise-to-place</strong> agent to seed the Harbor Lights demo data into a Confluence space and a Jira project you choose.",
+      "Open <strong>Rovo Chat</strong> and ask the <strong>Promise to Place</strong> agent to seed the Harbor Lights demo data into a Confluence space and a Jira project you choose.",
       "Ask it to run a consistency review of the seeded pages and issues.",
       "Come back here — coverage, findings, verbatim evidence and closure state will be on this board.",
     ],
@@ -224,13 +225,14 @@ const STRINGS = {
     missing: "不足している根拠",
     remediation: (key) => `対応課題 ${key}`,
     unknownDocument: "不明な文書",
+    openSource: "出典文書を開く",
     noFindingsComplete: "指定された文書の中で、このエンジンが照合する種類の矛盾は見つかりませんでした。計画が正しいことを示すものではありません。",
     noFindingsIncomplete: "指摘事項はありませんが、このレビューは照合未完了です。",
     emptyLabel: "証拠ボード",
     emptyTitle: "タスクが全部グリーンでも、計画が成り立つとは限りません。",
     emptyIntro: "このボードには、Promise to Place エージェントで実行した整合性レビューの証拠が表示されます。試す手順は次のとおりです。",
     emptySteps: [
-      "<strong>Rovo Chat</strong> を開き、<strong>promise-to-place</strong> エージェントに、選択した Confluence スペースと Jira プロジェクトへ Harbor Lights のデモデータを投入するよう依頼します。",
+      "<strong>Rovo Chat</strong> を開き、<strong>Promise to Place</strong> エージェントに、選択した Confluence スペースと Jira プロジェクトへ Harbor Lights のデモデータを投入するよう依頼します。",
       "投入したページと課題について、整合性レビューを実行するよう依頼します。",
       "このページに戻ると、照合範囲、指摘事項、原文の証拠、クローズ状態が表示されます。",
     ],
@@ -961,10 +963,17 @@ function figureHtml(f) {
 const EVIDENCE_VISIBLE = 3;
 function evidenceQuoteHtml(f, e, i, extraClass) {
   const version = versionLabel(e.docVersion);
+  const sourceText = `${esc(e.docTitle || t("unknownDocument"))}${version ? ` · ${esc(version)}` : ""}`;
+  // Backlink only when the resolver supplied a validated https
+  // sourceUrl (built server-side from a known docId); otherwise the
+  // source line stays plain text — never a fabricated URL.
+  const source = typeof e.sourceUrl === "string" && /^https:\/\/[^\s"']+$/.test(e.sourceUrl)
+    ? `<a class="source-link" href="${esc(e.sourceUrl)}" target="_blank" rel="noopener noreferrer" title="${esc(t("openSource"))}">${sourceText}</a>`
+    : sourceText;
   return `<blockquote class="${extraClass || ""}">` +
     `<div class="evidence-role">${esc(roleLabel(f, i))}</div>` +
     `<div class="quote">“${esc(String(e.quote || "").replace(/\s+/g, " ").trim())}”</div>` +
-    `<div class="source">${esc(e.docTitle || t("unknownDocument"))}${version ? ` · ${esc(version)}` : ""}</div></blockquote>`;
+    `<div class="source">${source}</div></blockquote>`;
 }
 function foldedQuotesHtml(f, pairs) {
   if (!pairs.length) return "";
@@ -1314,18 +1323,25 @@ function render(app) {
     btn.addEventListener("click", async () => {
       const feedback = app.querySelector("[data-copy-feedback]");
       try {
+        if (!navigator.clipboard || !navigator.clipboard.writeText) {
+          throw new Error("clipboard unavailable");
+        }
         await navigator.clipboard.writeText(DEMO_PROMPT);
         if (feedback) feedback.textContent = t("copied");
       } catch (e) {
+        // Fallback: select the prompt text so one manual copy works,
+        // and try the legacy copy command on that selection.
         const text = app.querySelector("[data-prompt-text]");
+        let copied = false;
         if (text && window.getSelection) {
           const range = document.createRange();
           range.selectNodeContents(text);
           const sel = window.getSelection();
           sel.removeAllRanges();
           sel.addRange(range);
+          try { copied = document.execCommand("copy"); } catch (err) { copied = false; }
         }
-        if (feedback) feedback.textContent = t("copyFailed");
+        if (feedback) feedback.textContent = copied ? t("copied") : t("copyFailed");
       }
     });
   });
