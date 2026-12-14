@@ -10,10 +10,24 @@ run "board tests" node static/board-test.mjs
 # Manifest lint pre-checks Forge would catch late: description <=255,
 # conversation starters <=85 (checked in manifest by line length proxy).
 python3 - <<'PY' || fail=1
-import re,sys
-s=open('manifest.yml').read()
-bad=[l for l in s.splitlines() if 'description:' in l and len(l.split('description:',1)[1].strip())>255]
-print('manifest description check:', 'FAIL '+str(bad) if bad else 'ok')
+import sys
+try:
+    import yaml
+    d=yaml.safe_load(open('manifest.yml'))
+    bad=[]
+    def walk(o):
+        if isinstance(o,dict):
+            for k,v in o.items():
+                if k=='description' and isinstance(v,str) and len(v)>255: bad.append((len(v),v[:60]))
+                if k=='conversationStarters':
+                    bad.extend((len(x),x) for x in v if len(x)>85)
+                walk(v)
+        elif isinstance(o,list):
+            for v in o: walk(v)
+    walk(d)
+except ImportError:
+    bad=[('no-yaml','install pyyaml')]
+print('manifest description/starter check:', 'FAIL '+str(bad) if bad else 'ok')
 sys.exit(1 if bad else 0)
 PY
 if [ "$fail" -ne 0 ]; then echo "GATE FAILED — do not deploy"; exit 1; fi
