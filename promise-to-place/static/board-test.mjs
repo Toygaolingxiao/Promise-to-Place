@@ -6,8 +6,8 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import {
   STRINGS, setLang, versionLabel, fmtRunDate, measureText, wrapSvgText,
-  svgText, rankEvidence, accessFigureHtml, timelineHtml, evidenceHtml,
-  coverageBlock, emptyStateHtml, runHtml, railHtml,
+  svgText, rankEvidence, accessFigureHtml, dependencyFigureHtml, timelineHtml, evidenceHtml,
+  coverageBlock, emptyStateHtml, runHtml, railHtml, DEMO_PROMPT,
 } from "./src/app.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -135,7 +135,7 @@ const aNarrow = timelineHtml({
   entity: "Main Hall", overlap: "13:00–13:30",
   windows: { staffOnly: "12:30–13:30", public: "13:00" },
 }, { narrow: true });
-check("timeline A narrow uses 360 viewBox", aNarrow.includes('viewBox="0 0 360 '));
+check("timeline A narrow uses 320 viewBox", aNarrow.includes('viewBox="0 0 320 '));
 
 // --- Evidence hierarchy + folding -----------------------------------
 const fiveQuotes = {
@@ -181,7 +181,7 @@ check("no box-shadow anywhere", !css.includes("box-shadow"));
 // app.js: every FIG.red use is a confirmed/overlap context.
 const redUses = appSrc.split("\n").filter((ln) => ln.includes("FIG.red"));
 check("app.js red uses are confirmed/overlap only",
-  redUses.every((ln) => /confirmed_conflict|overlap|13:30|rect x="280"/.test(ln)),
+  redUses.every((ln) => /confirmed_conflict|overlap|13:30|rect x="160"/.test(ln)),
   redUses.join(" | "));
 
 // --- Responsive / contrast / motion / focus --------------------------
@@ -209,9 +209,10 @@ for (const l of ["en", "ja"]) {
   check(`empty ${l} motif present`, html.includes("empty-motif") && html.includes('fill="#b33a1f"'));
   check(`empty ${l} per-product note prominent`,
     html.includes(STRINGS[l].emptyProductNoteLabel) && html.includes(STRINGS[l].emptyProductNote));
-  check(`empty ${l} order hook < product note < steps`,
-    html.indexOf(STRINGS[l].emptyTitle) < html.indexOf(STRINGS[l].emptyProductNote) &&
-    html.indexOf(STRINGS[l].emptyProductNote) < html.indexOf('class="steps"'));
+  check(`empty ${l} order hook < prompt < steps < product note`,
+    html.indexOf(STRINGS[l].emptyTitle) < html.indexOf('data-copy-prompt') &&
+    html.indexOf('data-copy-prompt') < html.indexOf('class="steps"') &&
+    html.indexOf('class="steps"') < html.indexOf(STRINGS[l].emptyProductNote));
   check(`empty ${l} copyable prompt present`, html.includes("data-copy-prompt"));
 }
 
@@ -274,6 +275,70 @@ check("copy uses clipboard API with select fallback",
   appSrc.includes("navigator.clipboard.writeText") &&
   appSrc.includes("selectNodeContents") &&
   appSrc.includes('document.execCommand("copy")'));
+
+// --- Freeze-B presentation: hierarchy, coverage once, narrow B/C ---
+setLang("en");
+{
+  const verdictPx = Number(css.match(/\.verdict-headline \{[^}]*font-size: (\d+)px/)[1]);
+  const brandPx = Number(css.match(/\nh1 \{[^}]*font-size: (\d+)px/)[1]);
+  const groupNoPx = Number(css.match(/\.group-no \{[^}]*font-size: (\d+)px/)[1]);
+  check("verdict is the largest type on the board",
+    verdictPx > brandPx && verdictPx > groupNoPx, `${verdictPx}/${brandPx}/${groupNoPx}`);
+  check("wide figures never shrink below nominal (scroll fallback)",
+    css.includes(".figure-svg-wide { min-width: 640px; }"));
+  check("entity overlap may wrap", !/\.entity-overlap \{[^}]*nowrap/.test(css));
+  const html = runHtml(run);
+  check("verdict headline is a heading", html.includes('<h2 class="verdict-headline">'));
+  check("coverage numbers stated once",
+    (html.match(/4 of 4 documents read/g) || []).length === 1);
+  check("no coverage ticks duplicate", !html.includes("coverage-ticks"));
+  check("document list folded after findings",
+    html.indexOf("Step-free entrance") < html.indexOf('<details class="coverage-docs">'));
+  check("evidence before Next",
+    html.indexOf("Evidence — verbatim") < html.indexOf('class="next-step"'));
+  check("demo prompt defaults to Scene A and asks keys first",
+    DEMO_PROMPT.includes("Scene A only") && DEMO_PROMPT.includes("ask me for"));
+  // B narrow: stacked 320 viewBox, in-figure text >= 12px nominal.
+  const bFinding = {
+    findingId: "F-2", kind: "dependency_evidence_gap", type: "evidence_gap",
+    entity: "Community Room", overlap: "setup by 15:30",
+    windows: { roomBooked: "12:00–16:00", serviceWindow: "09:00–17:00", setupDeadline: "15:30" },
+    missing: ["call-out cover"], evidence: [],
+  };
+  const bNarrow = dependencyFigureHtml(bFinding, { narrow: true });
+  check("B narrow uses 320 viewBox", bNarrow.includes('viewBox="0 0 320 '));
+  const bSizes = [...bNarrow.matchAll(/font-size="([\d.]+)"/g)].map((m) => Number(m[1]));
+  check("B narrow in-figure text >= 12px", bSizes.length > 0 && Math.min(...bSizes) >= 12,
+    bSizes.join(","));
+  check("B ledger has no pre-judged setup-basis cell", !bNarrow.includes("Setup basis"));
+  const bMissing = dependencyFigureHtml({ ...bFinding, windows: {} }, { narrow: true });
+  check("B missing data says so, draws no figure",
+    bMissing.includes("Figure not drawn") && !bMissing.includes("<svg"));
+  // C narrow + missing data: no dead scenario wording.
+  const cNarrow = accessFigureHtml(cFinding, { narrow: true });
+  check("C narrow uses 320 viewBox", cNarrow.includes('viewBox="0 0 320 '));
+  const cSizes = [...cNarrow.matchAll(/font-size="([\d.]+)"/g)].map((m) => Number(m[1]));
+  check("C narrow in-figure text >= 12px", cSizes.length > 0 && Math.min(...cSizes) >= 12,
+    cSizes.join(","));
+  const cMissing = accessFigureHtml({ ...cFinding, windows: {} }, { narrow: false });
+  check("C missing data: no invented promised/rule wording",
+    cMissing.includes("Figure not drawn") && !cMissing.includes("<svg") &&
+    !cMissing.includes("locked except during scheduled deliveries"));
+  const cWide = accessFigureHtml(cFinding, { narrow: false });
+  check("C wide draws no invented deliveries gap position",
+    !cWide.includes("deliveries only"));
+  // Empty state isolation copy, both languages.
+  for (const l of ["en", "ja"]) {
+    setLang(l);
+    const empty = emptyStateHtml();
+    check(`empty ${l} explains per-product/per-user isolation`,
+      empty.includes(STRINGS[l].emptyProductNote) &&
+      (l === "en" ? empty.includes("per product and per user") : empty.includes("製品ごと・ユーザーごと")));
+    check(`empty ${l} motif labels the overlap directly`,
+      empty.includes("13:00–13:30") && empty.includes('viewBox="0 0 320 '));
+  }
+  setLang("en");
+}
 
 console.log(`board-test: ${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);
