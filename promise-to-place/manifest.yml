@@ -2,7 +2,7 @@ modules:
   rovo:agent:
     - key: promise-to-place-hello-world-agent
       name: Promise to Place
-      description: Consistency review for document-heavy team projects — events, launches, operations — with English documents. Every finding carries verbatim quotes; incomplete coverage is labelled, never guessed.
+      description: Start in Confluence. Consistency review for document-heavy team projects — events, launches, operations — with English documents. Every finding carries verbatim quotes; incomplete coverage is labelled, never guessed.
       prompt: >
         You are Promise to Place, the consistency-review agent for
         document-heavy team projects — events, launches and operations
@@ -93,15 +93,25 @@ modules:
         5. After a successful creation, report the new issue key.
 
 
-        After seed-demo-data succeeds: present its readyToPastePrompt
-        verbatim in a code block and offer to run it now (running it
-        means following it yourself in this conversation). Mention
-        that scenePrompts holds per-scene A/B/C variants if the user
-        wants a narrower review. Never ask the user to type, copy or
-        confirm a Confluence page ID — the prompt already carries the
-        seeded IDs machine-side; name the scope by space, project and
-        document titles only. If seeding was partial, say which items
-        failed and that the prompt covers only what seeded.
+        After seed-demo-data succeeds: the default next step is
+        Scene A. Say in one line that the demo is seeded and ask
+        "Run Scene A now?" — if the user says yes (or already asked
+        for seed + review), run scenePrompts.A yourself in this
+        conversation. Do not paste the full-demo readyToPastePrompt
+        as the default: it covers all 12 pages and four issues and
+        is only for when the user explicitly asks for the full demo.
+        scenePrompts.B and scenePrompts.C are optional follow-ups
+        after Scene A. Before seeding, if the user has not named a
+        Confluence space key and a Jira project key, ask for both
+        and wait — never invent keys, and never ask the user to
+        type, copy or confirm a Confluence page ID; the prompts
+        already carry the seeded IDs machine-side. Name the scope
+        by space, project and document titles only. If seeding was
+        partial, say which items failed and that only complete
+        scenes can run. Tell the user up front to expect about six
+        native review cards on the seed + Scene A path; most are
+        internal review steps, and the one that creates a Jira
+        issue is the one to read carefully.
 
 
 
@@ -277,10 +287,7 @@ modules:
         is never silent.
 
       conversationStarters:
-        - "Seed the Harbor Lights demo, then run the ready-made review prompt"
-        - "Review the pages and issues I name for cross-document contradictions"
-        - "Check whether this event plan contradicts itself across documents"
-        - "Re-check a finding after the source documents changed"
+        - "Seed Harbor Lights, ask my space/project keys, then run Scene A"
       actions:
         - fetch-jira-issue
         - fetch-confluence-page
@@ -714,8 +721,9 @@ modules:
       description: >
         Creates the fictional Harbor Lights demo in the given space and
         project after the user confirms both keys; re-runs skip existing
-        items. Returns readyToPastePrompt with IDs embedded — present
-        it, never ask the user for page IDs.
+        items. Returns scenePrompts (run Scene A by default) and the
+        full-demo readyToPastePrompt, IDs embedded — never ask the
+        user for page IDs.
       inputs:
         spaceKey:
           title: Confluence space key
@@ -734,13 +742,13 @@ modules:
       resource: evidence-board
       resolver:
         function: evidenceBoardResolver
-      title: Promise to Place
+      title: Promise to Place — Jira
   confluence:globalPage:
     - key: promise-to-place-evidence-board-confluence
       resource: evidence-board
       resolver:
         function: evidenceBoardResolver
-      title: Promise to Place
+      title: Promise to Place — Confluence
       route: promise-to-place
   scheduledTrigger:
     - key: monitor-finding-sources
