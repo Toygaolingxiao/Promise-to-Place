@@ -140,6 +140,8 @@ export async function fetchJiraIssue(payload) {
     issueType: issue.fields?.issuetype?.name ?? null,
     statusName: issue.fields?.status?.name ?? null,
     descriptionText: descriptionText ? descriptionText.slice(0, 2000) : null,
+    descriptionTruncated: descriptionText.length > 2000,
+    descriptionChars: descriptionText.length,
   };
 }
 
@@ -176,6 +178,8 @@ export async function fetchConfluencePage(payload) {
     pageStatus: page.status ?? null,
     version: page.version?.number ?? null,
     bodyText: bodyText.slice(0, 3000),
+    bodyTruncated: bodyText.length > 3000,
+    bodyChars: bodyText.length,
   };
 }
 
@@ -208,10 +212,18 @@ export async function createRemediationIssue(payload) {
   const approvalToken = pickInput(payload, "approvalToken");
   let tokenKey = null;
   let tokenRecord = null;
-  if (runId || findingId || approvalToken) {
-    if (!runId || !findingId || !approvalToken) {
-      return { status: "error", detail: "runId, findingId and approvalToken must be supplied together." };
-    }
+  // Finding-bound creation is the only creation path: an unbound call
+  // used to create the issue with no approval evidence at all
+  // (Issue #21, functional P0-3). The token is still agent-carried —
+  // human issuance in the evidence board remains owner/UI work — but
+  // creation can no longer bypass the hash-bound approval record.
+  if (!runId || !findingId || !approvalToken) {
+    return {
+      status: "error",
+      detail: "runId, findingId and approvalToken are required: remediation issues are created only against a hash-bound approval token for a specific finding. Issue the token first, then retry with all three.",
+    };
+  }
+  {
     const run = await loadRun(payload, runId);
     if (!run) return { status: "error", detail: `Unknown run ${runId}.` };
     const prefix = runPrefix(payload);
@@ -242,7 +254,9 @@ export async function createRemediationIssue(payload) {
     }
   }
 
-  const dedupeKey = `remediation-${sha256Hex(
+  // Dedupe is scoped to this user/site: a global key let one user's
+  // identical issue text block another user's legitimate creation.
+  const dedupeKey = `${runPrefix(payload)}:remediation-${sha256Hex(
     `${projectKey}|${summary}|${description}`
   )}`;
   const existingKey = await kvs.get(dedupeKey);
@@ -309,7 +323,7 @@ const {
   applyUnknownGate, sha256Hex, findingContentHash, findingStillHolds,
   assessFindingRecheck, remediationIssueTextHash,
   summarizeActionPayloadForLog, buildReviewReport, normalizeEntity,
-  scanServiceWindowCandidates,
+  scanServiceWindowCandidates, partitionStaleClaims,
 } = core;
 // scanLegCandidates is landing in core.js separately; typeof-guard it so
 // this file loads and falls back to the service-window scanner until then.
@@ -606,13 +620,31 @@ async function saveRun(payload, run) {
 }
 
 async function storeDoc(payload, run, doc, { save = true } = {}) {
-  await kvs.set(`${runPrefix(payload)}:run:${run.runId}:doc:${doc.docId}`, doc);
+  const prefix = runPrefix(payload);
+  const existingDoc = await kvs.get(`${prefix}:run:${run.runId}:doc:${doc.docId}`);
+  let invalidatedClaims = 0;
+  if (existingDoc && existingDoc.text !== doc.text) {
+    // Re-ingesting changed text invalidates claims verified against the
+    // old text, and any findings/coverage computed from them. Without
+    // this, a corrected page kept confirming from a quote that no
+    // longer exists (Issue #21, functional P0-5).
+    const claimsKey = `${prefix}:run:${run.runId}:claims`;
+    const claims = (await kvs.get(claimsKey)) || [];
+    const kept = claims.filter((c) => c.docId !== doc.docId);
+    invalidatedClaims = claims.length - kept.length;
+    if (invalidatedClaims) await kvs.set(claimsKey, kept);
+    await kvs.set(`${prefix}:run:${run.runId}:findings`, null);
+    await kvs.set(`${prefix}:run:${run.runId}:coverage`, null);
+    run.staleClaimsRemoved = (run.staleClaimsRemoved || 0) + invalidatedClaims;
+    run.lastCheckedAt = null;
+  }
+  await kvs.set(`${prefix}:run:${run.runId}:doc:${doc.docId}`, doc);
   if (!run.docIds.includes(doc.docId)) run.docIds.push(doc.docId);
   run.failures = (run.failures || []).filter(
     (f) => !(f.kind === doc.kind && String(f.ref) === String(doc.ref))
   );
   if (save) await saveRun(payload, run);
-  return docSummary(doc);
+  return { ...docSummary(doc), invalidatedClaims };
 }
 
 function recordIngestFailure(run, failure) {
@@ -1169,7 +1201,14 @@ export async function submitClaims(payload) {
     seenClaims,
     usedClaimIds,
   });
-  run.rejectedClaims = [...(run.rejectedClaims || []), ...rejected.map((r) => ({ ...r, docId }))].slice(-50);
+  // A resubmission for a document replaces that document's rejected
+  // record: corrected claims must be able to clear the quote-gate
+  // coverage block instead of being punished forever for the first
+  // attempt (Issue #21, functional P1).
+  run.rejectedClaims = [
+    ...(run.rejectedClaims || []).filter((r) => r.docId !== docId),
+    ...rejected.map((r) => ({ ...r, docId })),
+  ].slice(-50);
   run.duplicateClaims = (run.duplicateClaims || 0) + duplicates.length;
   await kvs.set(claimsKey, existing);
   await saveRun(payload, run);
@@ -1249,7 +1288,11 @@ export async function submitClaimsBatch(payload) {
   }
 
   results.sort((a, b) => a.index - b.index);
-  run.rejectedClaims = [...(run.rejectedClaims || []), ...allRejected].slice(-50);
+  const resubmittedDocIds = new Set(results.map((r) => r.docId).filter(Boolean));
+  run.rejectedClaims = [
+    ...(run.rejectedClaims || []).filter((r) => !resubmittedDocIds.has(r.docId)),
+    ...allRejected,
+  ].slice(-50);
   run.duplicateClaims = (run.duplicateClaims || 0) + duplicateCount;
   await kvs.set(claimsKey, existing);
   await saveRun(payload, run);
@@ -1321,6 +1364,17 @@ export async function runChecks(payload) {
   // "server-scan". scanLegCandidates (landing in core.js) is preferred
   // when present; the service-window scanner always runs as the fallback
   // safety net, and dedupe absorbs any overlap between them.
+  // Claims verified against superseded document text are invalidated
+  // before anything checks them, however they got stale (re-ingest,
+  // orphaned docId, quote no longer present).
+  const stalePartition = partitionStaleClaims(claims, fullDocs);
+  let staleClaimsRemoved = stalePartition.stale.length;
+  if (staleClaimsRemoved) {
+    claims.length = 0;
+    claims.push(...stalePartition.kept);
+    await kvs.set(`${prefix}:run:${runId}:claims`, claims);
+  }
+  staleClaimsRemoved += run.staleClaimsRemoved || 0;
   const scanners = [
     ...(scanLegCandidates ? [scanLegCandidates] : []),
     scanServiceWindowCandidates,
@@ -1359,6 +1413,11 @@ export async function runChecks(payload) {
   if ((run.failures || []).length) coverageReasons.push("failed_document_reads");
   if (gated.gateFired) coverageReasons.push("unknown_share_above_threshold");
   if (documentsWithNoClaims.length) coverageReasons.push("documents_with_no_accepted_claims");
+  // Non-current documents are excluded from checks; a review that
+  // silently skipped superseded pages is not complete.
+  if (nonCurrentDocuments.length) coverageReasons.push("non_current_documents_excluded");
+  if (scanMerge.errors) coverageReasons.push("server_scan_errors");
+  if (staleClaimsRemoved) coverageReasons.push("stale_claims_invalidated");
   // Claims that exist only on superseded/archived documents check
   // nothing: that is incomplete, not a clean review.
   if (docs.length > 0 && claims.length > 0 && usableClaims.length === 0) {
@@ -1394,7 +1453,9 @@ export async function runChecks(payload) {
       added: scanMerge.added.length,
       duplicates: scanMerge.duplicates,
       rejected: scanMerge.rejected,
+      errors: scanMerge.errors || 0,
     },
+    staleClaimsRemoved,
     documentsWithNoClaims,
     rejectedClaims: (run.rejectedClaims || []).length,
     duplicateClaims: run.duplicateClaims || 0,
@@ -1405,6 +1466,10 @@ export async function runChecks(payload) {
     coverageReasons,
     coverageStatus,
   };
+  if (run.staleClaimsRemoved) {
+    run.staleClaimsRemoved = 0;
+    await saveRun(payload, run);
+  }
   await kvs.set(`${prefix}:run:${runId}:findings`, cards);
   await kvs.set(`${prefix}:run:${runId}:coverage`, coverageBlock);
   await updateRunIndex(payload, {
@@ -1478,6 +1543,7 @@ export async function getRunFindings(payload) {
     expectedScope.missingExpectedDocuments.length > 0 ||
     (storedCoverage?.coverageReasons || []).length > 0 ||
     storedCoverage?.unknownGateFired ||
+    (storedCoverage?.nonCurrentDocuments || []).length > 0 ||
     (storedCoverage?.documentsWithNoClaims || []).length > 0
       ? "incomplete"
       : "complete";
@@ -1574,6 +1640,9 @@ export async function recheckFinding(payload) {
     ...(run.expectedDocIds || []),
   ]);
   const missingDocs = originalScope.filter((docId) => !(recheckRun.docIds || []).includes(docId));
+  if (recheckRunId === runId) {
+    return { status: "error", detail: "The recheck run must be a fresh review, not the original run itself." };
+  }
   const recheckProblems = [];
   if (!Array.isArray(freshCards) || !freshCoverage) recheckProblems.push("the fresh review has not run its checks");
   if ((recheckRun.failures || []).length) recheckProblems.push("the fresh review has failed document reads");
@@ -1604,6 +1673,8 @@ export async function recheckFinding(payload) {
     card,
     freshClaims,
     coverage: freshCoverage,
+    freshRunCreatedAt: recheckRun.createdAt || null,
+    originalRunCreatedAt: run.createdAt || null,
   });
   const state = {
     findingId,
@@ -1828,6 +1899,7 @@ export async function getDashboardData(payload) {
           (coverage.coverageReasons || []).length > 0 ||
           (coverage.missingExpectedDocuments || []).length > 0 ||
           coverage.unknownGateFired ||
+          (coverage.nonCurrentDocuments || []).length > 0 ||
           (coverage.documentsWithNoClaims || []).length > 0
         ? "incomplete"
         : "complete";
