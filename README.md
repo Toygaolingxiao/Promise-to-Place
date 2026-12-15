@@ -10,11 +10,11 @@ Codegeist 2026** (category: Apps for Business Teams).
 Submission deadline: **December 22, 2026, 12:00 pm Pacific Time**
 (December 23, 05:00 JST).
 
-> **Status: live v8.12.0.** Scenarios A/B/C pass live (below);
+> **Status: live v8.15.0.** Scenarios A/B/C pass live (below);
 > demo-data seeding and the full write-closure loop (approval →
 > remediation issue → source edit → re-check → human-confirmed
-> close) are verified end to end. Test suites: **core 153, board
-> 80, scope + corpus 52, stub 34** (319 total).
+> close) are verified end to end. Test suites: **node 116, board
+> 113, stub 34** (263 total).
 
 ## What it does
 
@@ -85,20 +85,22 @@ Rovo **from Confluence**, ask the agent to seed the Harbor Lights
 demo data into your space and project — it returns a ready-to-run
 review prompt; paste it back. No page IDs to copy.
 
-Live expected results at v8.12.0:
+Live expected results at v8.15.0 (full-scope runs):
 
-- **A** (6 pages + PTP-3): COMPLETE 7/7, three findings — F-1 east
+- **A** (6 pages + PTP-3): checks completed 7/7, three findings — F-1 east
   entrance confirmed conflict, F-2 Main Hall 13:00–13:30 confirmed
   conflict, F-3 east entrance needs-human. PTP-3 being Done does
   not resolve them.
-- **B**: COMPLETE 4/4 — F-1 Community Room confirmed conflict, F-2
+- **B**: checks completed 4/4 — F-1 Community Room confirmed conflict, F-2
   backup-kit evidence gap, reported separately.
-- **C**: COMPLETE 7/7, three findings — east entrance confirmed,
+- **C**: checks completed 7/7, three findings — east entrance confirmed,
   Main Hall confirmed, east-entrance evidence gap.
 
 ## Known limits
 
-- English documents only.
+- English-primary; Japanese documents get basic leg patterns
+  (開場 / 施錠 / 搬入 etc.) through the same quote gate, not full
+  Japanese support.
 - Same-day time model: clock times within a single day; multi-day
   and overnight schedules are not modelled.
 - Three check shapes only (time overlap, dependency / service
