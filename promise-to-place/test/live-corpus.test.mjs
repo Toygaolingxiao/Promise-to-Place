@@ -12,7 +12,7 @@ import * as core from "../src/core.js";
 import { mergeServerScanCandidates, normalizeScopeInputs } from "../src/scope.js";
 
 const DOCS = path.join(path.dirname(fileURLToPath(import.meta.url)),
-  "..", "..", "harbor-lights-v1", "docs");
+  "..", "..", "data", "harbor-lights-v1", "docs");
 const doc = (file) => ({
   docId: file, title: file, version: "v1",
   text: fs.readFileSync(path.join(DOCS, file), "utf8"),

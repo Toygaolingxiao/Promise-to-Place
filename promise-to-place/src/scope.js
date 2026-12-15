@@ -756,6 +756,7 @@ export function mergeServerScanCandidates({ docs, claims, scanners, buildClaimFn
   let candidates = 0;
   let duplicates = 0;
   let rejected = 0;
+  let errors = 0;
   for (const doc of docs || []) {
     for (const scanner of scanners || []) {
       if (typeof scanner !== "function") continue;
@@ -764,6 +765,10 @@ export function mergeServerScanCandidates({ docs, claims, scanners, buildClaimFn
         found = scanner(doc.text);
         if (!Array.isArray(found)) found = scanner(doc);
       } catch (e) {
+        // A scanner failure is coverage loss, not silence: count it so
+        // the caller can mark the review incomplete instead of letting
+        // coverage read complete over a partially scanned corpus.
+        errors += 1;
         continue;
       }
       for (const cand of found || []) {
@@ -792,5 +797,5 @@ export function mergeServerScanCandidates({ docs, claims, scanners, buildClaimFn
       }
     }
   }
-  return { added, candidates, duplicates, rejected };
+  return { added, candidates, duplicates, rejected, errors };
 }

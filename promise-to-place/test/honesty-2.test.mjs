@@ -102,8 +102,14 @@ function scenarioC(ruleEntity = "east entrance") {
 }
 
 test("A/B/C exact-entity regression shapes are unchanged", () => {
+  // Scenario A's quotes never name the Main Hall, so under the
+  // entity-in-quote proof cap (Issue #21 P0-1) this shape is
+  // needs-human, not confirmed: the label alone proves nothing.
   const a = runChecks(scenarioA());
-  assert.equal(a.find((f) => f.kind === "audience_overlap")?.type, "confirmed_conflict");
+  const audience = a.find((f) => f.kind === "audience_overlap");
+  assert.equal(audience?.type, "needs_human_judgement");
+  assert.equal(audience?.downgradeReason, "entity_not_in_quote");
+  assert.match(audience.detail, /entity identity is not proven in the quote/);
 
   const b = runChecks(scenarioB());
   assert.equal(b.find((f) => f.kind === "booked_space_conflict")?.type, "confirmed_conflict");
@@ -153,7 +159,8 @@ test("Unicode entity names are preserved and distinct Japanese entities do not j
       quote: "Public admission must not begin until the sound check and handover are complete.",
     }),
   ]);
-  assert.equal(exactJapanese.find((f) => f.kind === "audience_overlap")?.type, "confirmed_conflict");
+  // Same proof cap: quotes that never name 東入口 cannot confirm it.
+  assert.equal(exactJapanese.find((f) => f.kind === "audience_overlap")?.type, "needs_human_judgement");
 
   const distinctJapanese = runChecks([
     claim("Programme", {
