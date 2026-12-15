@@ -257,7 +257,7 @@ function parseAccessRule(quote) {
     /must not|shall not|may not|not be opened|cannot be opened|do not (?:open|admit)|no (?:public )?(?:admission|access)|remains (?:locked|closed)|must remain (?:locked|closed)|will not open|not open to|kept closed|stay(?:s)? closed/i.test(quote) &&
     /until|before|only after/i.test(quote);
   const startsOnlyAfter = /starts only after|only after/i.test(quote);
-  const lockedByDefault = /remains locked|kept locked|stays locked|locked at all times|locked throughout|locked by default|must remain locked|\bis locked\b[^.]*\bexcept\b/i.test(quote);
+  const lockedByDefault = /remains locked|kept locked|stays locked|locked at all times|locked throughout|locked by default|must remain locked|\bis locked\b[^.]*\bexcept\b|施錠|立入禁止/i.test(quote);
   const activities = parseActivities(quote);
   return {
     polarity: prohibitedUntil ? "prohibited_until" : lockedByDefault ? "locked_by_default" : startsOnlyAfter ? "starts_only_after" : "other",
@@ -268,16 +268,16 @@ function parseAccessRule(quote) {
   };
 }
 
-// Entity keys are deliberately boring: case, punctuation and a trailing
-// parenthetical qualifier do not create a different entity. This lets
-// "Community Room (moved programme)" join to "Community Room", and
-// "Backup projection kit (setup)" join to the same kit's service window,
-// while keeping genuinely different services (PA systems) apart.
+// Entity keys are deliberately boring about case and punctuation, but a
+// parenthetical qualifier is part of the identity: "Main Hall (North)"
+// and "Main Hall (South)" are different halls, and stripping the
+// qualifier made them exact matches (Issue #21, functional P0-1). A
+// qualified name can still alias-join its unqualified form (token
+// subset), which caps the finding at needs-human instead of confirming.
 function normalizeEntity(entity) {
   return String(entity || "")
     .normalize("NFKC")
     .toLowerCase()
-    .replace(/\([^)]*\)/g, " ")
     // Keep Unicode letters/numbers. The previous ASCII-only class erased
     // Japanese entity names entirely, which made distinct entities share
     // the empty key and made quote.includes("") vacuously true.
@@ -304,11 +304,27 @@ function entityAliasKey(entity) {
 // documents name the same entity. Callers therefore cap every finding that
 // depends on an alias join at needs-human; alias matching can never create
 // a confirmed conflict or an evidence gap.
+// Generic nouns name a category, not an identity. A scanner fallback or
+// a model label of "entrance" / "doors" must never exact-join two
+// documents into a confirmed conflict: generic-to-generic is at most an
+// alias, which callers cap at needs-human (Issue #21, functional P0-1).
+const GENERIC_ENTITIES = new Set([
+  "entrance", "entrances", "door", "doors", "gate", "gates", "hall",
+  "room", "route", "access", "venue", "space", "service", "equipment",
+  "kit", "key", "entrance key", "step free access", "scheduled use",
+  "booked space", "contracted service", "call out service",
+  "setup equipment", "assumed arrangement", "documented arrangement",
+  "moved programme", "decision", "service hours", "access route",
+  "入口", "扉", "施設", "開場", "搬入", "利用時間",
+]);
+function isGenericEntity(entity) {
+  return GENERIC_ENTITIES.has(normalizeEntity(entity));
+}
 function entityMatch(left, right) {
   const leftKey = normalizeEntity(left);
   const rightKey = normalizeEntity(right);
   if (!leftKey || !rightKey) return null;
-  if (leftKey === rightKey) return "exact";
+  if (leftKey === rightKey) return isGenericEntity(leftKey) ? "alias" : "exact";
   const leftAlias = entityAliasKey(left);
   const rightAlias = entityAliasKey(right);
   if (leftAlias && leftAlias === rightAlias) return "alias";
@@ -426,7 +442,11 @@ function parseClaimSemantics(type, quote) {
       /\b(?:set up|setup|installation)\b[^.]{0,40}\b(?:is|has been|was)\b[^.]{0,20}\b(?:booked|arranged|confirmed)\b/i.test(q)) &&
     !/\bassume[sd]?\b|\bassumption\b/i.test(q);
   return {
-    booked: /\bbooked\b|\breserved\b|\boccupied\b|\bin use\b|\bunavailable\b|\bnot available\b|\bhired (?:out|by)\b|closed for (?:a )?private/i.test(q) && !negatedBooking,
+    // "not unavailable" is a double negation and "booked but released"
+    // is no longer booked; neither may parse as a booking fact.
+    booked: /\bbooked\b|\breserved\b|\boccupied\b|\bin use\b|\bunavailable\b|\bnot available\b|\bhired (?:out|by)\b|closed for (?:a )?private/i.test(q) && !negatedBooking &&
+      !/\bnot unavailable\b/i.test(q) && !/\b(?:but|was|has been|now) released\b|\breleased from\b/i.test(q) &&
+      !/\bcancelled\b|\bcanceled\b/i.test(q),
     available:
       !/\bnot available\b|\bunavailable\b/i.test(q) &&
       /\bavailable\b|\bfree\b|\bvacant\b|\bopen for (?:booking|hire)\b|\b(?:hiring|opening|operating) (?:times|hours)\b/i.test(q),
@@ -441,7 +461,8 @@ function parseClaimSemantics(type, quote) {
     noOutsideCoverage,
     documentedArrangement,
     requiresReadyBy: /\bmust be (?:ready|set up|installed|tested|finished|complete)\b|\bready by\b|\bmust finish by\b/i.test(q),
-    openThroughout: /\bopen throughout\b|\bopen at all times\b|\balways open\b|\bopen all day\b|\bopen continuously\b|\bremains open throughout\b|\bopen for the whole\b/i.test(q),
+    openThroughout: /\bopen throughout\b|\bopen at all times\b|\balways open\b|\bopen all day\b|\bopen continuously\b|\bremains open throughout\b|\bopen for the whole\b/i.test(q) &&
+      !/\b(?:not|never|no longer)\b[^.]{0,40}\bopen (?:throughout|at all times|all day|continuously)\b/i.test(q),
     lockedByDefault: /remains locked|kept locked|stays locked|locked at all times|locked throughout|locked by default|must remain locked|\bis locked\b[^.]*\bexcept\b/i.test(q),
     deliveryException: /except (?:during|for)[^.]*deliver|only (?:opened|unlocked) for[^.]*deliver/i.test(q),
     onlyAccess: /\b(?:only|sole)\b[^.]*\b(?:step-free|accessible) (?:entrance|route|access|entry)\b|\bno alternative\b[^.]*\b(?:entrance|route|access|entry)\b|\bonly (?:entrance|entry) with (?:step-free|accessible)\b/i.test(q),
@@ -451,7 +472,7 @@ function parseClaimSemantics(type, quote) {
     verificationOutstanding: /not yet done|still outstanding|verification (?:is )?(?:still )?outstanding|not yet (?:verified|checked|confirmed)|still to be (?:verified|checked|confirmed)|awaiting (?:verification|inspection)|confirm[^.]*usable end to end/i.test(q),
     cannotClose: /封鎖することができません|封鎖できません|cannot be closed|must not be closed/i.test(q),
     stepFreeAccess: /step[- ]free (?:access|entrance|route|entry)|バリアフリー|車椅子[^。]*(?:入場|利用|対応)/i.test(q),
-    lockedStatement: /\b(?:will be|are|is|remains?|kept|stays?) locked\b|\blocked (?:24\/7|at all times|throughout|outside)\b|doors? (?:will )?(?:be )?locked/i.test(q),
+    lockedStatement: /\b(?:will be|are|is|remains?|kept|stays?) locked\b|\blocked (?:24\/7|at all times|throughout|outside)\b|doors? (?:will )?(?:be )?locked|施錠/i.test(q),
     unlockedWindow: /\bunlocked\b[^.]*\d|\d[^.]*\bunlocked\b|解錠|鍵開け/i.test(q),
     openHours: /\b(?:office|box office|campus|building|venue|hall|centre|center|library|reception)\b[^.]*\bopen\b|\bopen\b[^.]*\b(?:monday|weekday|\d)/i.test(q) && times.kind === "interval",
     hiringHours: /\b(?:hiring|hire|booking|opening|operating) (?:times|hours)\b/i.test(q) && times.kind === "interval",
@@ -466,6 +487,56 @@ function cleanLinks(value) {
   if (Array.isArray(value)) return value.map(cleanLink).filter(Boolean).slice(0, 8);
   const one = cleanLink(value);
   return one ? [one] : [];
+}
+
+// Modality / counter-evidence markers (Issue #21, functional P0-2). A
+// quote that conditions, cancels, excepts or time-scopes its own claim
+// cannot carry a confirmed conflict or an evidence gap: the finding is
+// capped at needs-human and the triggering marker is named. Bare "if",
+// "except" and "not" are deliberately absent — conditional moves,
+// delivery exceptions and prohibitions are legitimate legs of the
+// checked shapes; what is capped is wording that withdraws or
+// conditions the leg itself.
+const MODALITY_MARKERS = [
+  [/\bonly if\b/i, "only if"],
+  [/\bcancelled\b|\bcanceled\b|\bcancellation\b/i, "cancelled"],
+  [/\bexception (?:approved|granted|authori[sz]ed|made)\b/i, "exception approved"],
+  [/\bwaiver\b|\bexemption\b/i, "waiver/exemption"],
+  [/\blast year\b|\bpreviously\b|\bformerly\b|\bused to\b/i, "past scope (last year/previously)"],
+  [/\bno longer\b/i, "no longer"],
+  [/\bsuperseded\b|\bwithdrawn\b|\brevoked\b/i, "superseded/withdrawn"],
+  [/\bsubject to\b/i, "subject to"],
+  [/\bprovided that\b/i, "provided that"],
+  [/\bnot unavailable\b/i, "not unavailable (double negation)"],
+  [/\bbut (?:was |has been |is )?released\b|\breleased from\b/i, "released"],
+  [/\bmay be admitted\b|\badmission (?:is )?(?:permitted|allowed)\b|\bpermitted to (?:enter|admit)\b/i, "admission permitted"],
+];
+const COUNTER_EVIDENCE_MARKERS = new Set([
+  "cancelled", "exception approved", "waiver/exemption",
+  "superseded/withdrawn", "admission permitted", "released",
+]);
+function modalityMarkersIn(text) {
+  const q = String(text || "");
+  return MODALITY_MARKERS.filter(([re]) => re.test(q)).map(([, label]) => label);
+}
+// Markers in the sentence surrounding the quote inside its document. A
+// fragment quote ("open throughout the festival") cut out of "is not
+// open throughout the festival" passes the substring gate; the dropped
+// negation in the same sentence must still cap the claim.
+function quoteContextMarkers(docText, quote) {
+  const doc = String(docText || "");
+  const idx = quote ? doc.indexOf(quote) : -1;
+  if (idx < 0) return [];
+  const before = doc.slice(0, idx);
+  const sentenceStart = Math.max(
+    before.lastIndexOf("."), before.lastIndexOf(";"), before.lastIndexOf("\n")
+  );
+  const prefix = before.slice(sentenceStart + 1);
+  const markers = modalityMarkersIn(prefix);
+  if (/\b(?:not|never)\b/i.test(prefix) && !/\b(?:not|never)\b/i.test(quote)) {
+    markers.push("negation in the surrounding sentence (not/never)");
+  }
+  return [...new Set(markers)];
 }
 
 // Build the checked claim record from a proposed claim + its source text.
@@ -488,6 +559,15 @@ function buildClaim(doc, proposed) {
     serviceEntity: cleanLink(proposed.serviceEntity),
     quote: proposed.quote,
     quoteGate: gate.mode,
+    // Identity proof and staleness anchors, computed server-side: whether
+    // the entity name literally appears in the quote, modality markers
+    // the quote or its sentence carries, and the hash of the document
+    // text this claim was verified against (a later re-ingest of changed
+    // text invalidates the claim instead of letting it confirm from a
+    // quote that no longer exists).
+    entityInQuote: quoteContainsEntity(proposed.quote, proposed.entity),
+    contextMarkers: quoteContextMarkers(doc.text, proposed.quote),
+    docTextHash: sha256Hex(String(doc.text || "")),
     times: parseTimes(proposed.quote),
     audience: parseAudience(proposed.quote),
     semantics,
@@ -543,7 +623,18 @@ const UNKNOWN_THRESHOLD = 0.2;
 function isUnknownClaim(c) {
   if (c.type === "unknown") return true;
   if ((c.type === "public_promise" || c.type === "time_use") && c.times && c.times.kind === "none" && (!c.audience || c.audience === "unstated") && !(c.semantics && (c.semantics.openThroughout || c.semantics.stepFreeAccess || c.semantics.cannotClose))) return true;
-  if (c.type === "access_rule" && (!c.rule || !c.rule.polarity)) return true;
+  if (c.type === "access_rule" && (!c.rule || !c.rule.polarity || c.rule.polarity === "other")) {
+    // Polarity "other" is not a classification. It counts as classified
+    // only when the quote still states a checkable access fact (only
+    // step-free entrance, locked statement, key holding, ...); "the hall
+    // is nice" submitted as an access_rule is unknown and cannot dilute
+    // the gate (Issue #21, functional P1).
+    const sem = c.semantics || {};
+    const signal = sem.onlyAccess || sem.lockedByDefault || sem.lockedStatement ||
+      sem.unlockedWindow || sem.stepFreeAccess || sem.keyHolder || sem.cannotClose ||
+      (c.rule && (c.rule.mentionsLocked || (c.rule.activities || []).length));
+    if (!signal) return true;
+  }
   const s = c.semantics || {};
   if (c.type === "availability" && (!c.times || c.times.kind !== "interval" || (!s.booked && !s.available))) return true;
   if (c.type === "service_window" && !s.serviceWindow && !s.noOutsideCoverage && !s.documentedArrangement) return true;
@@ -556,8 +647,11 @@ function isUnknownClaim(c) {
 }
 
 function applyUnknownGate(findings, claims) {
-  const totalClaims = claims.length;
-  const unknownClaims = claims.filter(isUnknownClaim).length;
+  // Denominator is checkable claims only: deliberately inert types
+  // (decision_status) neither dilute nor inflate the unknown share.
+  const checkable = claims.filter((c) => c.type !== "decision_status");
+  const totalClaims = checkable.length;
+  const unknownClaims = checkable.filter(isUnknownClaim).length;
   const unknownShare = totalClaims > 0 ? unknownClaims / totalClaims : 0;
   const gateFired = totalClaims > 0 && unknownShare > UNKNOWN_THRESHOLD;
   const gated = gateFired
@@ -927,7 +1021,18 @@ function checkDependencyGaps(usable) {
       documentedAlias?.claim.entity,
     ].filter(Boolean);
 
-    if (booking && serviceWindow && noCoverage && assumption && !documentedAlias) {
+    // A deadline inside the contracted service window is covered by that
+    // window on its face; asserting "no documented arrangement covers"
+    // would be fabricated. The full gap requires the deadline to fall
+    // outside the window (Issue #21, functional P0-6).
+    const deadlineInsideWindow = serviceWindow &&
+      serviceWindow.times.start < deadline && deadline <= serviceWindow.times.end;
+    if (deadlineInsideWindow) {
+      missing.push(
+        `whether the setup fits inside the contracted service window ${intervalText(serviceWindow.times)} before the ${fmtTime(deadline)} deadline`
+      );
+    }
+    if (booking && serviceWindow && noCoverage && assumption && !documentedAlias && !deadlineInsideWindow) {
       const beforeBooking = decision && claimSemantics(decision).decisionDeadline < booking.times.start
         ? `The location's allocation before ${fmtTime(booking.times.start)} is undocumented; `
         : "";
@@ -1006,7 +1111,22 @@ function checkAccessPromiseConflicts(usable) {
         : "kept locked by default";
       const match = combineEntityMatches([pairMatch, onlyAccessEntry?.match || "exact"]);
       const names = [promise.entity, rule.entity, onlyAccess?.entity].filter(Boolean);
-      if (onlyAccess) {
+      // A Saturday promise against a weekday locking rule (or any
+      // weekday-scoped side) is not a proved contradiction.
+      const weekdayScoped = weekdayRelation(promise.times, rule.times) !== "same";
+      if (onlyAccess && weekdayScoped) {
+        findings.push(capFindingForEntityMatch({
+          kind: "access_promise_chain_incomplete",
+          type: "needs_human_judgement",
+          entity: promise.entity,
+          overlap: promisedSpan,
+          evidence,
+          missing: ["whether the promise and the locking rule apply on the same weekdays"],
+          detail:
+            "An open-throughout promise and a locked-by-default rule were both extracted, " +
+            "but their weekday scopes do not provably coincide, so no confirmed conflict is claimed.",
+        }, match, names));
+      } else if (onlyAccess) {
         findings.push(capFindingForEntityMatch({
           kind: "access_promise_conflict",
           type: "confirmed_conflict",
@@ -1067,7 +1187,19 @@ function checkAccessOperabilityGaps(usable) {
       sameBaseMatch
     );
     const namedMissing = namedMissingEntry?.claim || null;
-    const noKeyRole = usable.find((c) => claimSemantics(c).noKeyRole);
+    // The no-key-role leg must be about this entrance's keys, not any
+    // keys anywhere: a quote naming a different location (parking,
+    // kitchen, office...) without naming this base does not bind. A
+    // location-free statement ("volunteer duties do not cover keys")
+    // still binds, as does one naming the base or its head noun.
+    const headNoun = baseEntity.split(" ").filter(Boolean).pop() || "";
+    const noKeyRole = usable.find((c) => {
+      if (!claimSemantics(c).noKeyRole) return false;
+      const q = normalizeEntity(c.quote);
+      if (quoteContainsEntity(c.quote, baseEntity)) return true;
+      if (headNoun && q.split(" ").includes(headNoun)) return true;
+      return !/\b(?:parking|car park|kitchen|office|hall|room|gate|stage|dock|foyer|lobby|reception|library|gym|pool)\b/.test(q);
+    });
     const verificationEntry = bestEntityLeg(
       usable.filter((c) => claimSemantics(c).verificationOutstanding),
       sameBaseMatch
@@ -1150,7 +1282,20 @@ function checkGenericOverlaps(usable, specificFindings) {
         const b = group[j];
         if (a.claimId === b.claimId) continue;
         if (normalizeEntity(a.quote) === normalizeEntity(b.quote)) continue;
-        if (a.times.start === b.times.start && a.times.end === b.times.end) continue;
+        if (a.times.start === b.times.start && a.times.end === b.times.end) {
+          // Identical window: a restatement of the same use is
+          // corroboration, but two different activities booked into the
+          // identical window are the classic double-booking and must
+          // surface as needs-human. Shared content vocabulary (beyond
+          // entity, times and function words) marks a restatement.
+          const stop = new Set(["the", "a", "an", "in", "at", "to", "from", "and", "of", "for", "on", "runs", "run", "is", "are", "only", "staff", "production", "public", "opens", "open"]);
+          const content = (c) => new Set(normalizeEntity(c.quote).split(" ")
+            .filter((t) => t && !stop.has(t) && !/^\d+$/.test(t) &&
+              !entityTokens(c.entity).includes(t)));
+          const ca = content(a);
+          const shared = [...content(b)].some((t) => ca.has(t));
+          if (shared) continue;
+        }
         const pairKey = [a.claimId, b.claimId].sort().join("|");
         if (coveredPairs.has(pairKey)) continue;
         const ov = pointOrIntervalOverlap(a.times, b.times);
@@ -1290,6 +1435,7 @@ function mergeFindings(a, b, claims) {
   return {
     ...weak,
     ...strong,
+    downgradeReason: strong.downgradeReason || null,
     entity,
     overlap,
     evidence: uniqueIds([...(strong.evidence || []), ...(weak.evidence || [])]),
@@ -1308,6 +1454,105 @@ function dedupeFindings(findings, claims) {
   return merged;
 }
 
+// Confirmed / evidence-gap proof cap (Issue #21, functional P0-1/P0-2).
+// The checkers join claims on the entity label the extractor proposed;
+// that label was never proved against the quote, so three sentences
+// about three different halls could be labelled "Main Hall" and
+// confirm. A confirmed conflict now requires every evidence leg to
+// name its entity (or its target/service pointer) inside its own
+// quote. An evidence gap is an absence claim whose legs are routinely
+// anaphoric ("outside those hours"), so it requires the finding entity
+// to be named in at least one evidence quote. Generic entities
+// ("entrance") prove nothing either way. Modality or counter-evidence
+// markers on any leg — or a same-entity counter-evidence claim elsewhere
+// in the corpus ("exception approved: ...") — cap both verdicts.
+// Capped findings stay visible as needs-human with the reason named;
+// they are never silently dropped.
+function claimNamesEntityInQuote(claim) {
+  const names = [claim.entity, claim.targetEntity, claim.serviceEntity,
+    ...(claim.dependsOn || [])].filter(Boolean);
+  return names.some((name) => {
+    if (quoteContainsEntity(claim.quote, name)) return true;
+    const base = normalizeEntity(name).replace(/\bkey\b/g, "").trim().replace(/\s+/g, " ");
+    if (base && base !== normalizeEntity(name) && quoteContainsEntity(claim.quote, base)) return true;
+    const alias = entityAliasKey(name);
+    if (alias && alias !== normalizeEntity(name) && quoteContainsEntity(claim.quote, alias)) return true;
+    // A stuttered name ("Main Hall The Main Hall") is proved by its
+    // canonical form appearing in the quote; every token of the label
+    // must belong to that canonical name or be an article.
+    const canonical = canonicalEntityKey(name);
+    if (canonical && canonical !== normalizeEntity(name) &&
+        quoteContainsEntity(claim.quote, canonical)) {
+      const allowed = new Set([...canonical.split(" "), "the", "a", "an"]);
+      return normalizeEntity(name).split(" ").every((t) => allowed.has(t));
+    }
+    return false;
+  });
+}
+function capUnprovenFindings(findings, usable) {
+  const byId = new Map(usable.map((c) => [c.claimId, c]));
+  return findings.map((finding) => {
+    if (finding.type !== "confirmed_conflict" && finding.type !== "evidence_gap") return finding;
+    const legs = (finding.evidence || []).map((id) => byId.get(id)).filter(Boolean);
+    const reasons = [];
+    if (isGenericEntity(finding.entity)) {
+      reasons.push(
+        `the entity "${finding.entity}" is a generic noun, not a proved identity`
+      );
+    } else if (finding.type === "confirmed_conflict") {
+      const unproven = legs.filter((leg) => !claimNamesEntityInQuote(leg));
+      if (unproven.length) {
+        reasons.push(
+          `entity identity is not proven in the quote for ${unproven.map((leg) => `"${leg.entity}"`).join(", ")}: ` +
+          "the entity name does not appear in the quoted text"
+        );
+      }
+    } else {
+      const base = normalizeEntity(finding.entity).replace(/\bkey\b/g, "").trim();
+      const named = legs.some((leg) =>
+        quoteContainsEntity(leg.quote, finding.entity) ||
+        (base && quoteContainsEntity(leg.quote, base)));
+      if (!named) {
+        reasons.push(
+          `entity identity is not proven in any evidence quote for "${finding.entity}": ` +
+          "the entity name does not appear in the quoted text"
+        );
+      }
+    }
+    const markers = [...new Set(legs.flatMap((leg) => [
+      ...modalityMarkersIn(leg.quote),
+      ...(leg.contextMarkers || []),
+    ]))];
+    if (markers.length) {
+      reasons.push(`modality/counter-evidence marker(s) in the evidence: ${markers.join(", ")}`);
+    }
+    const evidenceIds = new Set(finding.evidence || []);
+    const counter = usable.filter((claim) =>
+      !evidenceIds.has(claim.claimId) &&
+      (entityMatch(claim.entity, finding.entity) ||
+        quoteContainsEntity(claim.quote, finding.entity)) &&
+      modalityMarkersIn(claim.quote).some((m) => COUNTER_EVIDENCE_MARKERS.has(m)));
+    if (counter.length) {
+      const counterMarkers = [...new Set(counter.flatMap((claim) =>
+        modalityMarkersIn(claim.quote).filter((m) => COUNTER_EVIDENCE_MARKERS.has(m))))];
+      reasons.push(
+        `counter-evidence for the same entity elsewhere in the documents: ${counterMarkers.join(", ")}`
+      );
+    }
+    if (!reasons.length) return finding;
+    return {
+      ...finding,
+      type: "needs_human_judgement",
+      downgradeReason: markers.length || counter.length
+        ? "modality_or_counter_evidence"
+        : "entity_not_in_quote",
+      detail:
+        `${finding.detail || ""} Capped at needs-human judgement: ${reasons.join("; ")}. ` +
+        "No confirmed conflict or evidence gap is claimed on unproven entity identity or conditioned evidence.",
+    };
+  });
+}
+
 function runChecks(claims) {
   const usable = claims.filter((c) => c.docStatus === "current" || !c.docStatus);
   const specific = [
@@ -1318,7 +1563,7 @@ function runChecks(claims) {
     ...checkAccessOperabilityGaps(usable),
   ];
   const findings = [...specific, ...checkGenericOverlaps(usable, specific)];
-  const deduped = dedupeFindings(findings, usable);
+  const deduped = dedupeFindings(capUnprovenFindings(findings, usable), usable);
   const priority = {
     confirmed_conflict: 0,
     evidence_gap: 1,
@@ -1400,7 +1645,10 @@ function findingContentHash(card) {
     .sort((x, y) => String(x.claimId).localeCompare(String(y.claimId)))
     .map((e) => `${e.claimId}|${e.docTitle}|${e.docVersion || ""}|${e.quote}`)
     .join("\n");
-  return sha256Hex(`${card.entity}\n${card.overlap}\n${ev}`);
+  // Type and kind are part of the approved content: a confirmed
+  // conflict and a needs-human finding on identical evidence are not
+  // the same approval.
+  return sha256Hex(`${card.type || ""}\n${card.kind || ""}\n${card.entity}\n${card.overlap}\n${ev}`);
 }
 
 // The approval token binds not only the finding but the exact remediation
@@ -1576,7 +1824,7 @@ function missingRecheckEvidenceLegs(card, freshClaims) {
 // pending_close requires complete coverage, no related finding for the
 // entity in any shape, and the original evidence legs still represented in
 // the fresh claim set.
-function assessFindingRecheck({ freshCards, card, freshClaims, coverage } = {}) {
+function assessFindingRecheck({ freshCards, card, freshClaims, coverage, freshRunCreatedAt, originalRunCreatedAt } = {}) {
   const problems = [];
   if (!card) return { state: "needs_recheck", reasons: ["the original finding is missing"] };
   if (!Array.isArray(freshCards)) problems.push("the fresh review findings are missing");
@@ -1596,11 +1844,27 @@ function assessFindingRecheck({ freshCards, card, freshClaims, coverage } = {}) 
     }
     if ((coverage.failedDocuments || 0) > 0) problems.push("the fresh review has failed document reads");
   }
+  // A recheck run that is not newer than the original run proves
+  // nothing about the current sources.
+  if (freshRunCreatedAt && originalRunCreatedAt &&
+      !(Date.parse(freshRunCreatedAt) > Date.parse(originalRunCreatedAt))) {
+    problems.push("the fresh review is not newer than the original review");
+  }
   if (problems.length) return { state: "needs_recheck", reasons: [...new Set(problems)] };
 
+  // Relatedness is kind + window first, entity name second: renaming
+  // the entity in the fresh run ("backup projection kit" ->
+  // "projection equipment") must not launder the same gap into
+  // pending_close (Issue #21, functional P0-7).
   const relatedFindings = freshCards
-    .map((fresh) => ({ fresh, match: entityMatch(fresh.entity, card.entity) }))
-    .filter(({ fresh, match }) => match && RECHECK_RELATED_TYPES.has(fresh.type));
+    .map((fresh) => ({
+      fresh,
+      match: entityMatch(fresh.entity, card.entity),
+      sameShape: Boolean(card.kind && fresh.kind && card.kind === fresh.kind &&
+        recheckWindowOverlaps(card, fresh)),
+    }))
+    .filter(({ fresh, match, sameShape }) =>
+      (match || sameShape) && RECHECK_RELATED_TYPES.has(fresh.type));
   const exactRecurrence = relatedFindings.find(({ fresh, match }) =>
     match === "exact" &&
     fresh.type === card.type &&
@@ -1615,8 +1879,8 @@ function assessFindingRecheck({ freshCards, card, freshClaims, coverage } = {}) 
     };
   }
   if (relatedFindings.length) {
-    const shapes = [...new Set(relatedFindings.map(({ fresh, match }) =>
-      `${fresh.findingId || "a finding"} (${fresh.type}${match === "alias" ? ", alias entity name" : ""})`
+    const shapes = [...new Set(relatedFindings.map(({ fresh, match, sameShape }) =>
+      `${fresh.findingId || "a finding"} (${fresh.type}${match === "alias" ? ", alias entity name" : ""}${!match && sameShape ? ", same kind and window under a different entity name" : ""})`
     ))];
     return {
       state: "needs_recheck",
@@ -2264,6 +2528,29 @@ function scanServiceWindowCandidates(text) {
   });
 }
 
+// Claim staleness (Issue #21, functional P0-5): a claim verified
+// against an earlier version of a document must not keep confirming
+// after the document is re-ingested with changed text. A claim is stale
+// when its document is gone from the run, when the document text hash
+// differs from the hash recorded at build time, or when its quote no
+// longer verifies against the current document text.
+function partitionStaleClaims(claims, docs) {
+  const byId = new Map((docs || []).map((d) => [d.docId, d]));
+  const kept = [];
+  const stale = [];
+  for (const claim of claims || []) {
+    const doc = byId.get(claim.docId);
+    if (!doc || typeof doc.text !== "string") { stale.push(claim); continue; }
+    if (claim.docTextHash && claim.docTextHash !== sha256Hex(doc.text)) {
+      stale.push(claim);
+      continue;
+    }
+    if (!verifyQuote(doc.text, claim.quote).ok) { stale.push(claim); continue; }
+    kept.push(claim);
+  }
+  return { kept, stale };
+}
+
 // Server-rendered review report. The agent presents this text instead of
 // paraphrasing the result, so coverage and finding labels cannot drift in
 // prose (the G1 narrative-error lesson).
@@ -2311,15 +2598,33 @@ function buildReviewReport({ coverageStatus, coverage, failures, findings }) {
   const ingested = cov.ingestedDocuments ?? docs.length;
   const list = findings || [];
   const reasons = cov.coverageReasons || [];
+  // "Complete" overclaimed: extraction recall has no denominator, so a
+  // finished review is checks completed over the accepted claims, never
+  // a clean bill for the plan (Issue #21, functional P0-4).
   const statusWord =
-    coverageStatus === "complete" ? "COMPLETE" : coverageStatus === "not_run" ? "NOT RUN" : "INCOMPLETE";
+    coverageStatus === "complete"
+      ? "CHECKS COMPLETED over accepted claims"
+      : coverageStatus === "not_run" ? "NOT RUN" : "INCOMPLETE";
   const lines = [
     `## Consistency review — ${statusWord}`,
     "",
     `Coverage: ${ingested}/${attempted} documents read; ${cov.totalClaims ?? 0} accepted claims; ` +
-      `${cov.unknownClaims ?? 0} unknown (${Math.round((cov.unknownShare || 0) * 100)}%).`,
+      `${cov.unknownClaims ?? 0} unknown (${Math.round((cov.unknownShare || 0) * 100)}%). ` +
+      "Checks ran over accepted claims only; claims an extractor never submitted are not counted.",
+    "Ingestion scope: Confluence page body and Jira summary/status/description only; comments, attachments, macros and sub-pages were not read.",
     `Findings: ${list.length}${list.length ? ` (${list.map((f) => f.findingId).join(", ")})` : ""}.`,
   ];
+  if ((cov.nonCurrentDocuments || []).length) {
+    lines.push(
+      `Excluded as non-current and not checked: ${cov.nonCurrentDocuments.map((d) => d.title || d.docId).join("; ")}. ` +
+      "Contradictions inside excluded documents are not covered by this review."
+    );
+  }
+  if ((cov.staleClaimsRemoved || 0) > 0) {
+    lines.push(
+      `${cov.staleClaimsRemoved} claim(s) were invalidated because their source document changed after extraction; they no longer support any finding.`
+    );
+  }
   if (coverageStatus === "not_run") {
     lines.push("The checks have not run for this review yet, so nothing has been reviewed and no conclusion is reported. Run the checks first.");
   }
@@ -2368,4 +2673,4 @@ function buildReviewReport({ coverageStatus, coverage, failures, findings }) {
   return lines.join("\n").trim();
 }
 
-export { chunkText, verifyQuote, parseTimes, parseDate, datesCompatible, parseAudience, parseAccessRule, parseActivities, parseClaimSemantics, parseDurationMinutes, normalizeEntity, buildClaim, runChecks, fmtTime, decodeEntities, isUnknownClaim, applyUnknownGate, UNKNOWN_THRESHOLD, sha256Hex, findingContentHash, findingStillHolds, assessFindingRecheck, remediationIssueTextHash, summarizeActionPayloadForLog, entityMatch, entityAliasKey, quoteContainsEntity, buildReviewReport, decisionTextFor, scanServiceWindowCandidates, scanLegCandidates, dedupeFindings, canonicalEntityKey, parseWeekdays, weekdayRelation };
+export { chunkText, verifyQuote, parseTimes, parseDate, datesCompatible, parseAudience, parseAccessRule, parseActivities, parseClaimSemantics, parseDurationMinutes, normalizeEntity, buildClaim, runChecks, fmtTime, decodeEntities, isUnknownClaim, applyUnknownGate, UNKNOWN_THRESHOLD, sha256Hex, findingContentHash, findingStillHolds, assessFindingRecheck, remediationIssueTextHash, summarizeActionPayloadForLog, entityMatch, entityAliasKey, quoteContainsEntity, buildReviewReport, decisionTextFor, scanServiceWindowCandidates, scanLegCandidates, dedupeFindings, canonicalEntityKey, parseWeekdays, weekdayRelation, isGenericEntity, modalityMarkersIn, capUnprovenFindings, partitionStaleClaims };
