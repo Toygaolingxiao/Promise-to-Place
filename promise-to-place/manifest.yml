@@ -719,11 +719,10 @@ modules:
       function: seedDemoData
       actionVerb: CREATE
       description: >
-        Creates the fictional Harbor Lights demo in the given space and
-        project after the user confirms both keys; re-runs skip existing
-        items. Returns scenePrompts (run Scene A by default) and the
-        full-demo readyToPastePrompt, IDs embedded — never ask the
-        user for page IDs.
+        Creates the fictional Harbor Lights demo in the confirmed space
+        and project; re-runs skip existing items. Returns scenePrompts
+        (Scene A default) and readyToPastePrompt, IDs embedded — never
+        ask for page IDs.
       inputs:
         spaceKey:
           title: Confluence space key

@@ -8,12 +8,16 @@ not hold together. It is a constrained agent, not an autonomous one:
 a human scopes the review, approves every write, and confirms every
 closure. Every finding is backed by verbatim quotes from the source
 documents, and a review whose coverage is incomplete is labelled
-incomplete instead of answered confidently. (Live version: v8.12.0.)
+incomplete instead of answered confidently. (Live version: v8.15.0.)
 
 The engine checks three shapes: **time overlap**, **dependency /
-service window**, and **access promise**. **English documents
-only** — the demo dataset, the agent conversation and this guide
-are in English; the evidence board chrome can switch to Japanese.
+service window**, and **access promise**. **English documents are
+the primary path** — the demo dataset, the agent conversation and
+this guide are in English. Japanese documents get basic leg
+patterns (開場 / 施錠 / 搬入 and similar, through the same verbatim
+quote gate), not full Japanese support; relative offsets such as
+「10 分前」 are not resolved to absolute times. The evidence board
+chrome can switch to Japanese.
 
 ## 1. Install the app — in both products, start from Confluence
 
@@ -78,12 +82,17 @@ project for you.
    12-page demo and Scenes B/C are optional follow-ups, only if you
    ask for them.
 4. Expected Scene A result, if all six documents are read:
-   coverage **COMPLETE 6/6** and **one confirmed conflict** —
+   **checks completed over 6/6 documents** and **one confirmed
+   conflict** —
    - **Main Hall, 13:00–13:30:** the public programme promises
      doors open at 13:00 while a staff-only sound check runs
      12:30–13:30 in the closed hall, and the security manual
      forbids opening before the sound check ends. HL-101 being
      Done does **not** resolve it.
+   The report may also list an east-entrance **needs-human** item:
+   in this six-document subset the access chain is incomplete, so
+   that item is labelled for human judgement, not confirmed. It is
+   expected, not a sign the run went wrong.
    If coverage is not 6/6, the board says incomplete and names what
    is missing instead of presenting the result as settled.
 5. Open the **Promise to Place — Confluence** evidence board: the
@@ -100,11 +109,14 @@ project for you.
    to "pending close", closing only when you confirm.
 
 Optional follow-up scenes, after Scene A: **B** (rain-plan
-dependency chain, 4 pages) reports COMPLETE 4/4 with a Community
-Room confirmed conflict and a separate backup-kit evidence gap;
-**C** (step-free east entrance, 5 pages + HL-102/HL-104) reports
-COMPLETE 7/7 with the east-entrance confirmed conflict, the Main
-Hall confirmed conflict, and a separate east-entrance evidence gap.
+dependency chain, 4 pages) reports checks completed over 4/4
+documents with a Community Room confirmed conflict and a separate
+backup-kit evidence gap; **C** (step-free east entrance, 5 pages +
+HL-102/HL-104) reports checks completed over 7/7 documents with
+the east-entrance confirmed conflict and a separate east-entrance
+evidence gap. A Main Hall item may also appear in Scene C
+depending on extraction from the change record; it is not part of
+the guaranteed Scene C result.
 
 ### Prepared demo site, and empty boards
 
@@ -136,12 +148,13 @@ document versions).
 - A source-watch monitor re-checks scoped sources every 5 minutes
   and flags a finding for re-check when a source it rests on
   changes; it does not re-decide findings on its own.
-- Known limits: English documents only; same-day time model (clock
+- Known limits: English-primary with basic Japanese leg patterns
+  (not full Japanese support); same-day time model (clock
   times within one day); three check shapes only (time overlap,
   dependency / service window, access promise); no quantity or
   budget checks.
 - No readiness score is produced, and the agent never declares a
   plan safe, compliant, or ready. It reports documented
   contradictions, with quotes, and leaves the decision to a human.
-- Test suites at v8.12.0: core 153, board 80, scope + corpus 52,
-  stub 34 (319 total).
+- Test suites at v8.15.0: node 116, board 113, stub 34
+  (263 total).

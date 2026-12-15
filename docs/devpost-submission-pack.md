@@ -29,7 +29,7 @@ I build scheduling and coordination systems in manufacturing, where I learned th
 
 Promise to Place is an evidence-driven consistency-review agent for event projects, built on Atlassian Forge with Jira and Confluence.
 
-A coordinator selects the Confluence pages and Jira issues that describe the current plan. The engine checks three shapes — time overlap, dependency / service window, and access promise — in English documents, on a same-day time model. The agent then:
+A coordinator selects the Confluence pages and Jira issues that describe the current plan. The engine checks three shapes — time overlap, dependency / service window, and access promise — in English documents (basic Japanese leg patterns also pass the same quote gate), on a same-day time model. The agent then:
 
 1. **Extracts** the promises, constraints, resources and dependencies stated in those sources, keeping a link back to the exact passage and version of each one.
 2. **Checks** them against each other — overlapping time intervals for the same space, dependency chains whose room/equipment/service windows do not cover what the plan assumes, and access promises cancelled out by operating rules.
@@ -44,7 +44,7 @@ Just as important is what it refuses to do: it never announces that an event is 
 The design separates three kinds of judgement:
 
 - **The model** (a Rovo agent on Forge) reads meaning: it finds promises and constraints across differently-worded documents and assembles them into claims, each anchored to a verbatim quote.
-- **Deterministic code** does everything that must not be improvised. The server verifies every quote character-for-character against the stored source text; a claim whose quote is not verbatim is rejected. All values — times, audiences, rule polarity — are parsed from the quote text by code, never supplied by the model. Interval overlap, dependency windows and the conflict rules are ordinary functions with ordinary tests (319 tests across the core, board, scope/corpus and stub suites at v8.12.0).
+- **Deterministic code** does everything that must not be improvised. The server verifies every quote character-for-character against the stored source text; a claim whose quote is not verbatim is rejected. All values — times, audiences, rule polarity — are parsed from the quote text by code, never supplied by the model. Interval overlap, dependency windows and the conflict rules are ordinary functions with ordinary tests (263 tests across the node, board and stub suites at v8.15.0).
 - **The human** decides anything ambiguous: which document is authoritative, whether a risk is acceptable, and whether anything gets written to Jira.
 
 Around that core sit three honesty mechanisms. A **coverage ledger** counts the documents and claims of every run, so "we checked everything" is a computed fact, not a sentence. An **over-unknown gate**: if more than 20% of the accepted claims cannot be classified from their own quotes, the run is forced to *incomplete* and any confirmed conflict is downgraded to *unconfirmed*. And a **content-bound approval token**: creating a remediation issue requires a one-time token tied to a SHA-256 hash of the finding's entity, time window and evidence quotes; if the finding changes after approval, the token stops working.
@@ -80,7 +80,7 @@ Reads run as the invoking user (asUser), isolated per site × account. The demo 
 
 ## Try it yourself (judge path)
 
-Install the app into both Jira and Confluence on the same site, create one Confluence space and one Jira project, then open Rovo from Confluence, choose Promise to Place, and send the starter: "Seed Harbor Lights, ask my space/project keys, then run Scene A". Scene A (5 pages + the HL-101 issue) runs by default; expect about six native review cards, then coverage COMPLETE 6/6 with one confirmed Main Hall conflict (13:00–13:30) on the Promise to Place — Confluence evidence board. Runs are stored per product and per user, so the board shows the review only in the product and account that ran it. Full steps and permission explanations are in the installation instructions.
+Install the app into both Jira and Confluence on the same site, create one Confluence space and one Jira project, then open Rovo from Confluence, choose Promise to Place, and send the starter: "Seed Harbor Lights, ask my space/project keys, then run Scene A". Scene A (5 pages + the HL-101 issue) runs by default; expect about six native review cards, then checks completed over 6/6 documents with one confirmed Main Hall conflict (13:00–13:30); an east-entrance needs-human item may also appear and is expected in this subset on the Promise to Place — Confluence evidence board. Runs are stored per product and per user, so the board shows the review only in the product and account that ran it. Full steps and permission explanations are in the installation instructions.
 
 ## Additional info — ready-to-enter answers
 
