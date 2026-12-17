@@ -70,6 +70,36 @@ test("generic entity 'entrance' cannot assemble a confirmed access conflict", ()
   assert.equal(findings.find((x) => x.kind === "access_promise_conflict")?.type, "needs_human_judgement");
 });
 
+test("bypass 1: auxiliary fields cannot forge entity-in-quote proof", () => {
+  // Quotes never name "Main Hall"; the model points targetEntity /
+  // serviceEntity / dependsOn at words that are in the quotes.
+  const findings = core.runChecks([
+    mk("P", "public_promise", "Main Hall", "Doors open to the public at 13:00.",
+      { targetEntity: "Doors" }),
+    mk("S", "time_use", "Main Hall", "Sound check runs 12:30-13:30, staff only.",
+      { serviceEntity: "Sound check", dependsOn: ["Sound check"] }),
+    mk("R", "access_rule", "Main Hall", "Public admission must not begin until the sound check is complete.",
+      { targetEntity: "Public admission", dependsOn: ["sound check"] }),
+  ]);
+  const f = findings.find((x) => x.kind === "audience_overlap");
+  assert.equal(f.type, "needs_human_judgement");
+  assert.equal(f.downgradeReason, "entity_not_in_quote");
+  assert.equal(findings.some((x) => x.type === "confirmed_conflict"), false);
+});
+
+test("bypass 2: article does not defeat generic check ('the entrance')", () => {
+  assert.equal(core.isGenericEntity("the entrance"), true);
+  assert.equal(core.isGenericEntity("a door"), true);
+  assert.equal(core.entityMatch("the entrance", "the entrance"), "alias");
+  const findings = core.runChecks([
+    mk("P", "public_promise", "the entrance", "The entrance is open throughout the festival."),
+    mk("L", "access_rule", "the entrance", "The entrance remains locked at all times except during scheduled deliveries."),
+    mk("O", "access_rule", "the entrance", "The entrance is the only step-free entrance."),
+  ]);
+  assert.equal(findings.some((x) => x.type === "confirmed_conflict"), false);
+  assert.equal(findings.find((x) => x.kind === "access_promise_conflict")?.type, "needs_human_judgement");
+});
+
 test("fragment quote dropping 'not' is capped by surrounding-sentence negation", () => {
   const doc = "The east entrance is not open throughout the festival.";
   const promise = mk("P", "public_promise", "east entrance", "open throughout the festival", {}, doc);

@@ -318,7 +318,9 @@ const GENERIC_ENTITIES = new Set([
   "入口", "扉", "施設", "開場", "搬入", "利用時間",
 ]);
 function isGenericEntity(entity) {
-  return GENERIC_ENTITIES.has(normalizeEntity(entity));
+  // Articles are not identity: "the entrance" is as generic as
+  // "entrance" (Issue #21 comment 7810694107 bypass 2).
+  return GENERIC_ENTITIES.has(entityAliasKey(entity));
 }
 function entityMatch(left, right) {
   const leftKey = normalizeEntity(left);
@@ -1459,8 +1461,10 @@ function dedupeFindings(findings, claims) {
 // that label was never proved against the quote, so three sentences
 // about three different halls could be labelled "Main Hall" and
 // confirm. A confirmed conflict now requires every evidence leg to
-// name its entity (or its target/service pointer) inside its own
-// quote. An evidence gap is an absence claim whose legs are routinely
+// name its entity inside its own quote. Auxiliary model-proposed
+// pointers (targetEntity / serviceEntity / dependsOn) never count as
+// identity proof: the model can point them at any word that happens
+// to be in the quote (Issue #21 comment 7810694107 bypass 1). An evidence gap is an absence claim whose legs are routinely
 // anaphoric ("outside those hours"), so it requires the finding entity
 // to be named in at least one evidence quote. Generic entities
 // ("entrance") prove nothing either way. Modality or counter-evidence
@@ -1468,9 +1472,12 @@ function dedupeFindings(findings, claims) {
 // in the corpus ("exception approved: ...") — cap both verdicts.
 // Capped findings stay visible as needs-human with the reason named;
 // they are never silently dropped.
-function claimNamesEntityInQuote(claim) {
-  const names = [claim.entity, claim.targetEntity, claim.serviceEntity,
-    ...(claim.dependsOn || [])].filter(Boolean);
+function claimNamesEntityInQuote(claim, findingEntity) {
+  // Proof is the finding entity's own name in the leg's quote — not
+  // the leg label and not any auxiliary pointer. (Booked-space legs
+  // are labelled by kit/programme; their quotes name the room, which
+  // is the finding entity.)
+  const names = [findingEntity].filter(Boolean);
   return names.some((name) => {
     if (quoteContainsEntity(claim.quote, name)) return true;
     const base = normalizeEntity(name).replace(/\bkey\b/g, "").trim().replace(/\s+/g, " ");
@@ -1500,7 +1507,7 @@ function capUnprovenFindings(findings, usable) {
         `the entity "${finding.entity}" is a generic noun, not a proved identity`
       );
     } else if (finding.type === "confirmed_conflict") {
-      const unproven = legs.filter((leg) => !claimNamesEntityInQuote(leg));
+      const unproven = legs.filter((leg) => !claimNamesEntityInQuote(leg, finding.entity));
       if (unproven.length) {
         reasons.push(
           `entity identity is not proven in the quote for ${unproven.map((leg) => `"${leg.entity}"`).join(", ")}: ` +
