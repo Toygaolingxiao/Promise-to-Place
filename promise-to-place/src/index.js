@@ -348,6 +348,7 @@ import {
   recordScopeIntegrity,
   deriveDocStatus,
   mergeServerScanCandidates,
+  declareExplicitDocuments,
 } from "./scope.js";
 
 function ctxOf(payload) {
@@ -700,6 +701,10 @@ async function ingestConfluencePageImpl(client, payload) {
   const normalizedPage = normalizeSinglePageId(rawPageId);
   if (!normalizedPage.ok) return { status: "error", detail: normalizedPage.detail };
   const pageId = normalizedPage.pageId;
+  // A single named page is declared scope exactly like a batch-named
+  // one; declare before reading so a failed read counts as missing.
+  declareExplicitDocuments(run, [{ docId: `page-${pageId}`, kind: "page", ref: pageId, title: null }]);
+  await saveRun(payload, run);
   const fetched = await fetchConfluenceDoc(client, pageId);
   if (!fetched.ok) {
     recordIngestFailure(run, fetched.failure);
@@ -759,6 +764,10 @@ async function ingestJiraIssueImpl(client, payload) {
   const normalizedIssue = normalizeSingleIssueKey(rawIssueKey);
   if (!normalizedIssue.ok) return { status: "error", detail: normalizedIssue.detail };
   const issueKey = normalizedIssue.issueKey;
+  // Same for a single named issue: split calls (pages batched, issue
+  // single) must not flag the issue as outside the declared scope.
+  declareExplicitDocuments(run, [{ docId: `issue-${issueKey}`, kind: "issue", ref: issueKey, title: null }]);
+  await saveRun(payload, run);
   const fetched = await fetchJiraDoc(client, issueKey);
   if (!fetched.ok) {
     recordIngestFailure(run, fetched.failure);

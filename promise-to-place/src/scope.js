@@ -363,6 +363,25 @@ function failureDocId(failure) {
   return null;
 }
 
+
+// Declare explicitly named documents into a run's expected scope. Every
+// ingest path that names a document — batch or single — must go through
+// here, so expected scope is the union of everything declared, across
+// products and across split calls. Mutates and returns the run.
+export function declareExplicitDocuments(run, documents) {
+  const docs = mergeExpectedDocuments([], documents || []);
+  if (!docs.length) return run;
+  const priorExpectedDocIds = [...(run.expectedDocIds || [])];
+  run.expectedDocuments = mergeExpectedDocuments(run.expectedDocuments || [], docs);
+  run.expectedDocIds = run.expectedDocuments.map((d) => d.docId);
+  run.scopeIntegrity = recordScopeIntegrity(run.scopeIntegrity, {
+    explicitDocIds: docs.map((d) => d.docId),
+    selectorDiscoveredDocIds: [],
+    priorExpectedDocIds,
+  });
+  return run;
+}
+
 export function assessExpectedScope({
   expectedDocIds,
   expectedDocuments,
@@ -373,10 +392,18 @@ export function assessExpectedScope({
   selectorDiscoveredDocIds,
   scopeIntegrity,
 } = {}) {
-  const expected = uniqueStrings(expectedDocIds || (expectedDocuments || []).map((d) => d.docId));
+  const rawExpected = uniqueStrings(expectedDocIds || (expectedDocuments || []).map((d) => d.docId));
   const metadata = new Map(mergeExpectedDocuments([], expectedDocuments || []).map((d) => [d.docId, d]));
   const ingested = new Set(uniqueStrings(ingestedDocIds));
   const failedIds = new Set((failures || []).map(failureDocId).filter(Boolean));
+  const integrity = scopeIntegrity || {};
+  const explicit = uniqueStrings(explicitDocIds || integrity.explicitDocIds || []);
+  // Invariant: explicitly named documents ARE declared scope, whichever
+  // action named them (batch ingest-scope, or a single page/issue ingest
+  // in a split call — live Scene A: 6 pages batched + PTP-3 single).
+  // Expected therefore always includes explicit; only ingested documents
+  // named by NEITHER are outside scope.
+  const expected = uniqueStrings([...rawExpected, ...explicit]);
   const missingExpectedDocuments = expected
     .filter((docId) => !ingested.has(docId))
     .map((docId) => ({
@@ -391,8 +418,6 @@ export function assessExpectedScope({
   // Integrity: selector expansion beyond a named scope, documents
   // ingested outside the expected set, and expectedDocIds disagreeing
   // with expectedDocuments are named incompleteness, never silent.
-  const integrity = scopeIntegrity || {};
-  const explicit = uniqueStrings(explicitDocIds || integrity.explicitDocIds || []);
   const selectorDiscovered = uniqueStrings(
     selectorDiscoveredDocIds || integrity.selectorDiscoveredDocIds || []
   );
@@ -408,11 +433,13 @@ export function assessExpectedScope({
     ? [...ingested].filter((docId) => !expectedSet.has(docId))
     : [];
   const documentIds = uniqueStrings((expectedDocuments || []).map((d) => d.docId));
+  // expectedDocuments metadata may lag explicit declarations (single
+  // ingest declares before its title is known); that is not a mismatch.
+  // Metadata naming a document outside expected+explicit is.
   const accountingMismatch =
     expected.length > 0 &&
     documentIds.length > 0 &&
-    (documentIds.length !== expected.length ||
-      documentIds.some((docId) => !expectedSet.has(docId)));
+    documentIds.some((docId) => !expectedSet.has(docId));
   const integrityDetails = [...(integrity.details || [])];
   if (expandedDocIds.length && !integrityDetails.length) {
     integrityDetails.push(

@@ -9,7 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import * as core from "../src/core.js";
-import { mergeServerScanCandidates, normalizeScopeInputs } from "../src/scope.js";
+import { mergeServerScanCandidates, normalizeScopeInputs, declareExplicitDocuments, assessExpectedScope, recordScopeIntegrity } from "../src/scope.js";
 
 const DOCS = path.join(path.dirname(fileURLToPath(import.meta.url)),
   "..", "..", "data", "harbor-lights-v1", "docs");
@@ -181,4 +181,59 @@ test("time formats: dotted meridiem, noon, bare-hour inheritance, fullwidth", ()
   assert.deepEqual(core.parseTimes("Monday to Friday 08:45 - 16:45").weekdays, [0, 1, 2, 3, 4]);
   assert.equal(core.weekdayRelation({ weekdays: [0, 1, 2, 3, 4] }, { weekdays: [5] }), "disjoint");
   assert.equal(core.weekdayRelation({ weekdays: [0, 1, 2, 3, 4] }, {}), "partial");
+});
+
+
+// Live breakage 2026-12-17 (v8.15 Scene A, run rmxrofw06i4): prompt
+// scope was 6 Confluence pages + Jira issue PTP-3, but the model split
+// the calls — pages via batch ingest-scope, issue via single ingest.
+// Expected stayed 6/6 and issue-PTP-3 was flagged outside declared
+// scope, so coverage read Incomplete over a fully-read scope.
+test("live corpus: split-call mixed page+issue scope is 7/7 complete", () => {
+  const pages = ["5570561", "5603329", "5636097", "5668865", "5537814", "5701633"];
+  const run = { expectedDocIds: [], expectedDocuments: [], scopeIntegrity: null };
+  // Batch call declares the six pages.
+  declareExplicitDocuments(run, pages.map((id) => ({ docId: `page-${id}`, kind: "page", ref: id, title: null })));
+  run.scopeIntegrity = recordScopeIntegrity(run.scopeIntegrity, {
+    explicitDocIds: pages.map((id) => `page-${id}`),
+    selectorDiscoveredDocIds: [],
+    priorExpectedDocIds: [],
+  });
+  // Single-issue call declares PTP-3 into the same expected scope.
+  declareExplicitDocuments(run, [{ docId: "issue-PTP-3", kind: "issue", ref: "PTP-3", title: null }]);
+  const ingested = [...pages.map((id) => `page-${id}`), "issue-PTP-3"];
+  const a = assessExpectedScope({
+    expectedDocIds: run.expectedDocIds,
+    expectedDocuments: run.expectedDocuments,
+    ingestedDocIds: ingested,
+    scopeIntegrity: run.scopeIntegrity,
+  });
+  assert.equal(a.expectedDocumentCount, 7);
+  assert.equal(a.ingestedExpectedCount, 7);
+  assert.deepEqual(a.unexpectedIngestedDocIds, []);
+  assert.deepEqual(a.coverageReasons, []);
+  assert.equal(a.complete, true);
+});
+
+test("live corpus: explicit issue missing from expected still counts declared; undeclared still flags", () => {
+  // Accounting lag replay: expected recorded only the 6 pages, explicit
+  // names the issue too — assess must not call it outside scope.
+  const pages = ["5570561", "5603329", "5636097", "5668865", "5537814", "5701633"];
+  const a = assessExpectedScope({
+    expectedDocIds: pages.map((id) => `page-${id}`),
+    expectedDocuments: pages.map((id) => ({ docId: `page-${id}`, kind: "page", ref: id })),
+    ingestedDocIds: [...pages.map((id) => `page-${id}`), "issue-PTP-3"],
+    scopeIntegrity: { explicitDocIds: [...pages.map((id) => `page-${id}`), "issue-PTP-3"] },
+  });
+  assert.equal(a.expectedDocumentCount, 7);
+  assert.equal(a.complete, true);
+  // A document named by neither expected nor explicit is still mismatch.
+  const b = assessExpectedScope({
+    expectedDocIds: pages.map((id) => `page-${id}`),
+    ingestedDocIds: [...pages.map((id) => `page-${id}`), "issue-PTP-99"],
+    scopeIntegrity: { explicitDocIds: pages.map((id) => `page-${id}`) },
+  });
+  assert.equal(b.complete, false);
+  assert.deepEqual(b.unexpectedIngestedDocIds, ["issue-PTP-99"]);
+  assert.ok(b.coverageReasons.includes("scope_mismatch"));
 });
