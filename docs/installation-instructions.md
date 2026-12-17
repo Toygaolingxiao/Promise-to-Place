@@ -114,9 +114,12 @@ documents with a Community Room confirmed conflict and a separate
 backup-kit evidence gap; **C** (step-free east entrance, 5 pages +
 HL-102/HL-104) reports checks completed over 7/7 documents with
 the east-entrance confirmed conflict and a separate east-entrance
-evidence gap. A Main Hall item may also appear in Scene C
-depending on extraction from the change record; it is not part of
-the guaranteed Scene C result.
+evidence gap. Verified on live v8.16.0 (2026-12-18): A 7/7, 43 claims,
+3 unknown, F-1 east / F-2 Main Hall confirmed, F-3 needs-human;
+B 4/4, 22 claims, 0 unknown, F-1 confirmed, F-2 evidence gap;
+C 7/7, 32 claims, 0 unknown, F-1/F-2 confirmed, F-3 evidence gap,
+F-4 HL-101 key-holder needs-human (extra needs-human, not a false
+confirmed).
 
 ### Prepared demo site, and empty boards
 
@@ -157,4 +160,4 @@ document versions).
   plan safe, compliant, or ready. It reports documented
   contradictions, with quotes, and leaves the decision to a human.
 - Test suites at v8.16.0: node 118, board 113, stub 34
-  (263 total).
+  (265 total).

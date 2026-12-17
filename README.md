@@ -85,16 +85,18 @@ Rovo **from Confluence**, ask the agent to seed the Harbor Lights
 demo data into your space and project — it returns a ready-to-run
 review prompt; paste it back. No page IDs to copy.
 
-Live expected results (verified on v8.14.0/v8.15.0; v8.16.0 scope-accounting fix pending live re-run) (full-scope runs):
+Live expected results (verified on live v8.16.0, 2026-12-18 00:00–00:06 JST; runs rmxroqtqsnn / rmxrov90d9 / rmxroz1irug) (full-scope runs):
 
-- **A** (6 pages + PTP-3): checks completed 7/7, three findings — F-1 east
+- **A** (6 pages + PTP-3): checks completed 7/7, 43 claims, 3 unknown, three findings — F-1 east
   entrance confirmed conflict, F-2 Main Hall 13:00–13:30 confirmed
   conflict, F-3 east entrance needs-human. PTP-3 being Done does
   not resolve them.
-- **B**: checks completed 4/4 — F-1 Community Room confirmed conflict, F-2
+- **B**: checks completed 4/4, 22 claims, 0 unknown — F-1 Community Room confirmed conflict, F-2
   backup-kit evidence gap, reported separately.
-- **C**: checks completed 7/7, three findings — east entrance confirmed,
-  Main Hall confirmed, east-entrance evidence gap.
+- **C**: checks completed 7/7, 32 claims, 0 unknown, four findings — F-1/F-2
+  east entrance and Main Hall confirmed, F-3 east-entrance evidence gap,
+  F-4 HL-101 key-holder needs-human (an extra needs-human item, not a
+  false confirmed).
 
 ## Known limits
 

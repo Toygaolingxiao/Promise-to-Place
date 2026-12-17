@@ -155,6 +155,13 @@ with versions: the current report and board show coverage counts, not a
 document/version list. Reconsider that image only after a coverage document
 list has shipped and been live-verified.
 
+Live verification (v8.16.0, 2026-12-18 00:00–00:06 JST): A run
+rmxroqtqsnn Complete 7/7, 43 claims, 3 unknown, F-1 east / F-2 Main
+Hall confirmed, F-3 needs-human; B run rmxrov90d9 Complete 4/4, 22/0,
+F-1 confirmed, F-2 evidence gap; C run rmxroz1irug Complete 7/7, 32/0,
+F-1/F-2 confirmed, F-3 evidence gap, F-4 HL-101 key-holder needs-human
+(extra needs-human, not a false confirmed).
+
 ## Owner checklist before submitting
 
 - [ ] Final product name (working title kept if undecided).
