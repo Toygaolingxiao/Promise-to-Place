@@ -8,8 +8,7 @@ not hold together. It is a constrained agent, not an autonomous one:
 a human scopes the review, approves every write, and confirms every
 closure. Every finding is backed by verbatim quotes from the source
 documents, and a review whose coverage is incomplete is labelled
-incomplete instead of answered confidently. (Live version: v8.14.0;
-v8.15.0 is merged to main, pending deploy as of 2026-12-16.)
+incomplete instead of answered confidently. (Live version: v8.15.0, deployed 2026-12-17.)
 
 The engine checks three shapes: **time overlap**, **dependency /
 service window**, and **access promise**. **English documents are
@@ -157,5 +156,5 @@ document versions).
 - No readiness score is produced, and the agent never declares a
   plan safe, compliant, or ready. It reports documented
   contradictions, with quotes, and leaves the decision to a human.
-- Test suites at v8.15.0 (merged, pending deploy): node 116, board 113, stub 34
+- Test suites at v8.15.0 (live): node 116, board 113, stub 34
   (263 total).
