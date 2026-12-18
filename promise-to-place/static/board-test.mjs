@@ -7,7 +7,7 @@ import { dirname, join } from "node:path";
 import {
   STRINGS, setLang, versionLabel, fmtRunDate, measureText, wrapSvgText,
   svgText, rankEvidence, accessFigureHtml, dependencyFigureHtml, timelineHtml, evidenceHtml,
-  coverageBlock, emptyStateHtml, runHtml, railHtml, DEMO_PROMPT,
+  coverageBlock, emptyStateHtml, runHtml, railHtml, DEMO_PROMPT, downgradeHtml,
 } from "./src/app.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -336,6 +336,34 @@ setLang("en");
       (l === "en" ? empty.includes("per product and per user") : empty.includes("製品ごと・ユーザーごと")));
     check(`empty ${l} motif labels the overlap directly`,
       empty.includes("13:00–13:30") && empty.includes('viewBox="0 0 320 '));
+  }
+  setLang("en");
+}
+
+// --- downgrade reasons: every server reason renders, EN + JA -------
+{
+  const cases = [
+    ["unconfirmed_overlap", "unknown_share_above_threshold", "downgradeUnknownGate"],
+    ["needs_human_judgement", "entity_not_in_quote", "downgradeEntityNotInQuote"],
+    ["needs_human_judgement", "modality_or_counter_evidence", "downgradeModality"],
+    ["needs_human_judgement", "generic_entity", "downgradeGenericEntity"],
+  ];
+  for (const l of ["en", "ja"]) {
+    setLang(l);
+    for (const [type, reason, key] of cases) {
+      const html = downgradeHtml({ type, downgradeReason: reason });
+      check(`downgrade ${reason} renders (${l})`,
+        html.includes("downgrade-note") && html.includes(STRINGS[l][key]), html);
+    }
+    // Unknown future reasons stay visible as their raw code.
+    check(`downgrade unknown reason visible (${l})`,
+      downgradeHtml({ type: "needs_human_judgement", downgradeReason: "future_reason" })
+        .includes("future_reason"));
+    // No reason, or a confirmed finding, shows no downgrade note.
+    eq(`downgrade absent (${l})`,
+      downgradeHtml({ type: "needs_human_judgement", downgradeReason: null }), "");
+    eq(`downgrade not on confirmed (${l})`,
+      downgradeHtml({ type: "confirmed_conflict", downgradeReason: "generic_entity" }), "");
   }
   setLang("en");
 }

@@ -51,7 +51,14 @@ was lost.
   closure state, isolated per product and per user.
 - **A scheduled check every 5 minutes** — the source-watch monitor
   re-reads the sources a finding rests on and flags it for re-check
-  if one changed. It does not re-decide findings on its own.
+  if one changed. It does not re-decide findings on its own. This
+  monitor is the one read that does not run as you: with no user
+  present it reads as the app (asApp), and in code it is limited to
+  the source documents a registered finding rests on, comparing a
+  text hash. The manifest's requested scopes include
+  `read:confluence-content.all` alongside the page/space/Jira
+  read-write and app-storage scopes; the install screen shows the
+  full list.
 
 ## 2. Seed, then run Scene A (the default demo path)
 
@@ -141,9 +148,12 @@ document versions).
 
 ## Notes
 
-- The agent reads as the user invoking it (asUser). Pages the user
-  cannot read are reported as failed reads and the review is marked
-  incomplete — it never guesses at content it could not read.
+- Review reads run as the user invoking the agent (asUser). Pages
+  the user cannot read are reported as failed reads and the review
+  is marked incomplete — it never guesses at content it could not
+  read. The scheduled source-watch monitor is the disclosed
+  exception: it re-reads registered finding sources as the app
+  (asApp), hash comparison only (see permissions above).
 - If more than 20% of the items the agent extracts cannot be
   classified from their own quotes, the review is forced to
   "incomplete" and confirmed findings are downgraded. The share is
@@ -159,5 +169,8 @@ document versions).
 - No readiness score is produced, and the agent never declares a
   plan safe, compliant, or ready. It reports documented
   contradictions, with quotes, and leaves the decision to a human.
-- Test suites at v8.17.0: node 120, board 113, stub 34
-  (267 total).
+- Test suites in this repository: node 129, board 127 (256 total;
+  reproduce from `promise-to-place/` with
+  `node --test test/*.test.mjs` and `node static/board-test.mjs`).
+  An earlier stub-suite count has no suite in this repository, is
+  not reproducible from it, and is not claimed.

@@ -13,8 +13,11 @@ Submission deadline: **December 22, 2026, 12:00 pm Pacific Time**
 > **Status: live v8.17.0.** Scenarios A/B/C pass live (below);
 > demo-data seeding and the full write-closure loop (approval →
 > remediation issue → source edit → re-check → human-confirmed
-> close) are verified end to end. Test suites: **node 120, board
-> 113, stub 34** (267 total).
+> close) are verified end to end. Test suites in this repository:
+> **node 129, board 127** (256 total; reproduce from
+> `promise-to-place/` with `node --test test/*.test.mjs` and
+> `node static/board-test.mjs`). An earlier stub-suite count has no
+> suite in this repository and is not claimed.
 
 ## What it does
 
@@ -67,7 +70,14 @@ Three kinds of judgement are kept separate:
   authoritative, whether a risk is acceptable, and whether anything
   gets written to Jira.
 
-Reads run as the invoking user (asUser). Run storage is per
+Review reads run as the invoking user (asUser). One disclosed
+exception: the scheduled source-watch monitor (every 5 minutes, no
+user present) re-reads, as the app (asApp), only the source
+documents a registered finding rests on, compares their text hash,
+and flags the finding for re-check if one changed; it does not
+re-decide findings. The manifest's requested scopes include
+`read:confluence-content.all` alongside the page/space/Jira
+read-write and app-storage scopes. Run storage is per
 product: start reviews from the **Confluence side** so the
 Confluence evidence board can show the run. The app must be
 installed into **both Jira and Confluence** on the same site — a
@@ -79,11 +89,13 @@ installed into.
 The demo project is a fully fictional music festival, **Harbor
 Lights** (12 Confluence pages, 4 Jira issues, all synthetic; no
 real company data anywhere). See
-[`installation-instructions.md`](installation-instructions.md) for
-the full judge steps. In short: install into both products, open
-Rovo **from Confluence**, ask the agent to seed the Harbor Lights
-demo data into your space and project — it returns a ready-to-run
-review prompt; paste it back. No page IDs to copy.
+[`docs/installation-instructions.md`](docs/installation-instructions.md)
+for the full judge steps. In short: install into both products,
+open Rovo **from Confluence**, and send the starter "Seed Harbor
+Lights, ask my space/project keys, then run Scene A". The agent
+seeds the demo and runs **Scene A by default** itself — there is no
+prompt to paste back and no page IDs to copy. The full 12-page demo
+and Scenes B/C are optional follow-ups, only if you ask for them.
 
 Live expected results (verified on live v8.16.0, 2026-12-18 00:00–00:06 JST; runs rmxroqtqsnn / rmxrov90d9 / rmxroz1irug) (full-scope runs):
 
@@ -112,15 +124,20 @@ Live expected results (verified on live v8.16.0, 2026-12-18 00:00–00:06 JST; r
   money are not compared.
 - The review covers the scope the coordinator selects; it does not
   silently crawl a whole space.
+- Entity identity is proved from the quotes, not the label: a
+  finding whose entity is a generic noun ("public", "festival",
+  "main entrance"), or whose entity name does not appear in the
+  evidence quotes, is capped at needs-human judgement instead of
+  confirmed.
 
 ## Repository layout
 
 | Path | Contents |
 | --- | --- |
-| `app/` | The Forge app (Rovo agent, actions, checking engine, evidence board, seeder, monitor) |
+| `promise-to-place/` | The Forge app: `manifest.yml`, `src/` (Rovo agent actions, checking engine, seeder, monitor), `static/` (evidence board), `test/` |
 | `data/` | The synthetic Harbor Lights dataset (`data/harbor-lights-v1/`) |
 | `evals/` | Evaluation design: metrics, baselines, hidden answer set rules |
-| `docs/` | Product plan, acceptance records, design notes |
+| `docs/` | Product plan, acceptance records, design notes, installation instructions, Devpost submission pack |
 
 ## Competition notes
 

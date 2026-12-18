@@ -1,4 +1,4 @@
-# Devpost submission pack — Promise to Place (prepared 2026-12-07)
+# Devpost submission pack — Promise to Place (prepared 2026-12-07; claim wording aligned 2026-12-19)
 
 Everything below is ready to paste into the Devpost project page.
 Items marked [FILL] need an owner-side value or decision (listed in
@@ -44,25 +44,25 @@ Just as important is what it refuses to do: it never announces that an event is 
 The design separates three kinds of judgement:
 
 - **The model** (a Rovo agent on Forge) reads meaning: it finds promises and constraints across differently-worded documents and assembles them into claims, each anchored to a verbatim quote.
-- **Deterministic code** does everything that must not be improvised. The server verifies every quote character-for-character against the stored source text; a claim whose quote is not verbatim is rejected. All values — times, audiences, rule polarity — are parsed from the quote text by code, never supplied by the model. Interval overlap, dependency windows and the conflict rules are ordinary functions with ordinary tests (267 tests across the node, board and stub suites at v8.17.0).
+- **Deterministic code** does everything that must not be improvised. The server verifies every quote character-for-character against the stored source text; a claim whose quote is not verbatim is rejected. All values — times, audiences, rule polarity — are parsed from the quote text by code, never supplied by the model. Interval overlap, dependency windows and the conflict rules are ordinary functions with ordinary tests (256 tests across the node and board suites in this repository — node 129, board 127; reproduce from `promise-to-place/` with `node --test test/*.test.mjs` and `node static/board-test.mjs`. An earlier stub-suite count has no suite in this repository, is not reproducible from it, and is not claimed).
 - **The human** decides anything ambiguous: which document is authoritative, whether a risk is acceptable, and whether anything gets written to Jira.
 
 Around that core sit three honesty mechanisms. A **coverage ledger** counts the documents and claims of every run, so "we checked everything" is a computed fact, not a sentence. An **over-unknown gate**: if more than 20% of the accepted claims cannot be classified from their own quotes, the run is forced to *incomplete* and any confirmed conflict is downgraded to *unconfirmed*. And a **content-bound approval token**: creating a remediation issue requires a one-time token tied to a SHA-256 hash of the finding's entity, time window and evidence quotes; if the finding changes after approval, the token stops working.
 
-Reads run as the invoking user (asUser), isolated per site × account. The demo project is a fully fictional music festival, "Harbor Lights", with a synthetic Confluence/Jira dataset that contains three cross-team problems: a doors-open time that collides with a closed sound check, a rain plan that depends on a room and equipment that are not actually available, and a step-free entrance promise that is cancelled out by a locked door in the security manual.
+Review reads run as the invoking user (asUser), isolated per site × account. One disclosed exception: the scheduled source-watch monitor (every 5 minutes, no user present) re-reads, as the app (asApp), only the source documents a registered finding rests on, compares their text hash, and flags the finding for re-check if one changed — it does not re-decide findings. The manifest's requested scopes include `read:confluence-content.all` alongside the page/space/Jira read-write and app-storage scopes; judges see the full scope list on the install screen. The demo project is a fully fictional music festival, "Harbor Lights", with a synthetic Confluence/Jira dataset that contains three cross-team problems: a doors-open time that collides with a closed sound check, a rain plan that depends on a room and equipment that are not actually available, and a step-free entrance promise that is cancelled out by a locked door in the security manual.
 
 ### Challenges we ran into
 
 - **A whole read path silently failed.** Our first Confluence reads returned HTTP 401 "scope does not match" for every page on the site, while the equivalent Jira calls worked. The fix was moving to the Confluence REST v2 API with the granular `read:page:confluence` scope. Lesson recorded in the repo: a data layer that cannot read must say so loudly — silent partial coverage is worse than a hard error.
 - **Verifying quotes is not verifying conclusions.** An early design checked that citations were real and called that verification. It isn't: a real quote can still be read wrong. That is why every value the engine uses is parsed from the quote text by deterministic code, and why the evaluation sets include adversarial cases — negation, exceptions, condition clauses — designed to make a fluent reader draw the wrong conclusion from genuine quotes.
-- **The model's recall swings; its prose can outrun its evidence.** Across our 10-round acceptance protocol, the agent extracted between 15 and 38 claims for identical scope and instructions, and in one round its summary added a coverage claim that contradicted its own result. The finding itself was stable in all 10 rounds — but we stopped trusting narrative summaries: every number shown to the user now comes from the server's coverage ledger, and the over-unknown gate exists precisely for the rounds where extraction is thin.
+- **The model's recall swings; its prose can outrun its evidence.** Across our 10-round acceptance protocol (G1, run 2026-12-06 on app v7.5.0; record in `docs/g1-record-2026-12-06.md`), the agent extracted between 15 and 38 claims for identical scope and instructions, and in one round its summary added a coverage claim that contradicted its own result. The finding itself was stable in all 10 rounds — but we stopped trusting narrative summaries: every number shown to the user now comes from the server's coverage ledger, and the over-unknown gate exists precisely for the rounds where extraction is thin.
 - **Platform shape matters.** A Forge Rovo agent's actions only dispatch in a product the app is installed into, so the app must be installed into both Jira and Confluence; our installation instructions state this up front, and a single-product install degrades to an honestly incomplete review instead of a confident partial answer.
 
 ### Accomplishments that we're proud of
 
-- In a formal 10-round acceptance protocol (fresh conversation, fixed instruction, no operator guidance), the agent produced the planted confirmed conflict **10/10** with the complete required evidence, produced **0** false confirmed findings, quoted evidence **100% verbatim**, and in **10/10** rounds explicitly refused to treat a Done issue as resolving the conflict.
+- In a formal 10-round acceptance protocol (G1, run 2026-12-06 on app v7.5.0; fresh conversation, fixed instruction, no operator guidance; record in `docs/g1-record-2026-12-06.md`), the agent produced the planted confirmed conflict **10/10** with the complete required evidence, produced **0** false confirmed findings, quoted evidence **100% verbatim**, and in **10/10** rounds explicitly refused to treat a Done issue as resolving the conflict.
 - The full loop runs end to end on the live site: review → human approval bound to the finding's content hash → remediation issue → source fix → re-check → human-confirmed close.
-- The over-unknown gate is demonstrated, not just designed: a run with a 37.5% unknown share is forced to *incomplete* and its finding downgraded, on the live deployment.
+- The over-unknown gate is demonstrated, not just designed: in a live harness run on 2026-12-06 (app v7.4.0; record in `docs/w2-scenario-a-record.md`), a run with a 37.5% unknown share (3 of 8 claims) was forced to *incomplete* and its finding downgraded.
 
 ### What we learned
 
@@ -76,7 +76,7 @@ Reads run as the invoking user (asUser), isolated per site × account. The demo 
 - Sit down with real event coordinators and learn whether the findings are actionable in their workflow.
 - Extend the same review loop to other document-heavy team projects — conferences, product launches, facility openings — anywhere "every task is done" is not the same as "the plan works".
 
-*Disclosure: the Harbor Lights dataset and its answer sets were authored by the project's reviewer (a collaborator), not by the developer, and ship in the repository. No unseen-scenario result is claimed in this submission: a sealed unseen set exists outside the repository and has not been run for a published number, so the 10/10 figure above is labelled with its protocol and denominator and is not presented as unseen-set performance.*
+*Disclosure: the Harbor Lights dataset and its answer sets were authored by the project's reviewer (a collaborator), not by the developer, and ship in the repository. No unseen-scenario result is claimed in this submission: a sealed unseen set exists outside the repository and has not been run for a published number, so the 10/10 figure above is labelled with its protocol, date, app version (G1, 2026-12-06, v7.5.0) and denominator and is not presented as unseen-set performance.*
 
 ## Try it yourself (judge path)
 
@@ -170,3 +170,5 @@ F-1/F-2 confirmed, F-3 evidence gap, F-4 HL-101 key-holder needs-human
 - [ ] Team member added on Devpost (delinjiang123).
 - [ ] Demo video uploaded, public, link pasted; playback re-verified.
 - [x] Scenario-B paragraph in the story aligned with the shipped demo scope (B/C shipped; NOTE removed 2026-12-15).
+- [ ] Media-gallery screenshots captured on the final deployed build (shot list above); no screenshot from an earlier build whose labels no longer match.
+- [ ] If any code merged after v8.17.0 (the live version at last check), redeploy and re-verify Scenarios A/B/C live before recording or submitting; the A/B/C runs recorded above were on v8.16.0 (2026-12-18).
