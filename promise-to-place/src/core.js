@@ -1650,6 +1650,43 @@ function claimNamesEntityInQuote(claim, findingEntity) {
     return false;
   });
 }
+// Access-shape identity proof (live v8.19, runs rmxtw1dk38a/rmxtw8bcx27):
+// the promise and only-access legs name the qualified entity
+// ("east entrance"), but the locking rule is routinely stated for
+// entrances generally ("entrance doors remain locked...") and the
+// delivery-elsewhere corroboration leg by construction names a
+// different place. Requiring every leg to name the entity therefore
+// caps the true conflict. Proof for this shape: at least one leg
+// names the qualified core, an only-access leg is in evidence, and
+// each unnamed leg is an access/delivery statement carrying the
+// head noun (or a delivery routing) with NO conflicting qualifier
+// ("west entrance" / "main entrance" never joins "east entrance").
+// Auxiliary pointers still prove nothing; a bare generic finding
+// entity never reaches here (generic cap runs first).
+function accessLegIdentityProven(finding, legs, leg) {
+  if (finding.kind !== "access_promise_conflict") return false;
+  const core = qualifiedAccessCore(entityAliasKey(finding.entity));
+  if (!core) return false;
+  if (!legs.some((l) => quoteContainsEntity(l.quote, core))) return false;
+  if (!legs.some((l) => claimSemantics(l).onlyAccess)) return false;
+  const head = core.split(" ")[1];
+  const qualifierPattern = /\b(east|west|north|south|main|front|back|rear|side)\s+(entrance|entrances|door|doors|gate|gates)\b/gi;
+  for (const text of [leg.quote, leg.entity]) {
+    for (const m of String(text || "").matchAll(qualifierPattern)) {
+      const named = `${m[1].toLowerCase()} ${m[2].toLowerCase().replace(/s$/, "")}`;
+      if (named !== core) return false;
+    }
+  }
+  const quoteKey = normalizeEntity(leg.quote);
+  const headInQuote = new RegExp(`\\b${head}s?\\b`).test(quoteKey);
+  if (leg.type === "access_rule" || leg.type === "public_promise" ||
+      claimSemantics(leg).onlyAccess) return headInQuote;
+  // Delivery-elsewhere corroboration: routed to another place, so it
+  // cannot name this entity; it only shows the exception is spent
+  // elsewhere. Conflicting qualifiers already returned false above.
+  if (/deliver/i.test(leg.quote) && !entityMatch(leg.entity, finding.entity)) return true;
+  return false;
+}
 function capUnprovenFindings(findings, usable) {
   const byId = new Map(usable.map((c) => [c.claimId, c]));
   return findings.map((finding) => {
@@ -1665,7 +1702,7 @@ function capUnprovenFindings(findings, usable) {
         "name the same place or service"
       );
     } else if (finding.type === "confirmed_conflict") {
-      const unproven = legs.filter((leg) => !claimNamesEntityInQuote(leg, finding.entity));
+      const unproven = legs.filter((leg) => !claimNamesEntityInQuote(leg, finding.entity) && !accessLegIdentityProven(finding, legs, leg));
       if (unproven.length) {
         reasons.push(
           `entity identity is not proven in the quote for ${unproven.map((leg) => `"${leg.entity}"`).join(", ")}: ` +

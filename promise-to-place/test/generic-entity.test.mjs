@@ -199,3 +199,48 @@ test("qualified specific access entities confirm; bare/generic still cap (v8.18 
     assert.equal(core.isGenericEntity(entity), true, entity);
   }
 });
+
+test("access proof: generic locking rule + delivery-elsewhere legs confirm (live v8.19)", () => {
+  const findings = core.runChecks([
+    mk("A1", "public_promise", "east entrance",
+      "The east entrance provides a step-free route into the Main Hall and is open throughout the festival."),
+    mk("A2", "access_rule", "east entrance",
+      "Entrance doors remain locked at all times except during scheduled deliveries."),
+    mk("A3", "availability", "east entrance",
+      "The east entrance is the venue's only step-free entrance."),
+    mk("A4", "dependency", "loading dock",
+      "Scheduled deliveries use the loading dock."),
+  ]);
+  assert.equal(
+    findings.find((x) => x.kind === "access_promise_conflict")?.type,
+    "confirmed_conflict");
+});
+
+test("access proof: conflicting qualifier never joins (west rule vs east promise)", () => {
+  const findings = core.runChecks([
+    mk("W1", "public_promise", "east entrance",
+      "The east entrance is open throughout the festival."),
+    mk("W2", "access_rule", "east entrance",
+      "The west entrance remains locked at all times except during scheduled deliveries."),
+    mk("W3", "availability", "east entrance",
+      "The east entrance is the venue's only step-free entrance."),
+  ]);
+  assert.notEqual(
+    findings.find((x) => x.kind === "access_promise_conflict")?.type,
+    "confirmed_conflict");
+});
+
+test("access proof: auxiliary pointer cannot forge identity for a general rule", () => {
+  const findings = core.runChecks([
+    mk("X1", "public_promise", "east entrance",
+      "The east entrance is open throughout the festival."),
+    mk("X2", "access_rule", "east entrance",
+      "The main entrance remains locked at all times except during scheduled deliveries.",
+      { targetEntity: "main entrance" }),
+    mk("X3", "availability", "east entrance",
+      "The east entrance is the venue's only step-free entrance."),
+  ]);
+  assert.notEqual(
+    findings.find((x) => x.kind === "access_promise_conflict")?.type,
+    "confirmed_conflict");
+});
