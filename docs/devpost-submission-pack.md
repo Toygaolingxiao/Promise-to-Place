@@ -1,8 +1,8 @@
 # Devpost submission pack — Promise to Place (prepared 2026-12-07)
 
 Everything below is ready to paste into the Devpost project page.
-The only remaining [FILL] placeholders are the installation link and
-the demo video URL (listed in the checklist at the end). All
+The only remaining [FILL] placeholder is the installation link
+(listed in the checklist at the end). The demo video URL is filled in. All
 performance numbers carry their denominators and come from records
 in this repository.
 
@@ -89,7 +89,7 @@ Install the app into both Jira and Confluence on the same site, create one Confl
 - **Bonus prize:** Best Agents (the app is a Forge app with a `rovo:agent` module)
 - **Built with:** Atlassian Forge, Rovo, Jira, Confluence, JavaScript, Node.js
 - **Try it out links:** [FILL: installation link] · [Installation & demo instructions](https://github.com/Toygaolingxiao/Promise-to-Place/blob/main/docs/installation-instructions.md) · [Repository](https://github.com/Toygaolingxiao/Promise-to-Place)
-- **Demo video:** [FILL: demo video URL — public, ≤ 5 minutes]
+- **Demo video:** https://www.youtube.com/watch?v=Ol2kGARtZko
 
 ## Media gallery — shot list
 
