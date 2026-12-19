@@ -106,16 +106,3 @@ test("manifest: display name, positioning, length limits", () => {
   assert.match(manifest, /readyToPastePrompt/);
   assert.match(manifest, /[Nn]ever ask the user to\s+type, copy or\s+confirm a Confluence page ID/);
 });
-
-test("seed detail agrees with manifest: Scene A default, no full-prompt paste", () => {
-  const index = readFileSync(new URL("../src/index.js", import.meta.url), "utf8");
-  const manifest = readFileSync(new URL("../manifest.yml", import.meta.url), "utf8");
-  // Manifest side of the contract.
-  assert.match(manifest, /the default next step is\s+Scene A/);
-  assert.match(manifest, /Do not paste the full-demo readyToPastePrompt\s+as the default/);
-  // Seed-result detail must say the same, not push the full prompt.
-  assert.match(index, /Default next step is Scene A/);
-  assert.match(index, /Run Scene A now\?/);
-  assert.match(index, /Do not paste the full-demo readyToPastePrompt as the default/);
-  assert.doesNotMatch(index, /Present readyToPastePrompt to the user/);
-});

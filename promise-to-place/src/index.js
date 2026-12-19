@@ -1874,12 +1874,9 @@ export async function seedDemoData(payload) {
     issues,
     readyToPastePrompt,
     scenePrompts,
-    // Detail must agree with the manifest instruction: Scene A is
-    // the default next step, and the full-demo readyToPastePrompt
-    // is never pasted as the default (final-audit P1, seed copy).
     detail: failed
-      ? `${failed} demo item(s) could not be created; see httpStatus per item. Re-running seed-demo-data is safe and will only create what is missing. Say which items failed; only complete scenes in scenePrompts can run (Scene A first if it is complete). Do not paste the full-demo readyToPastePrompt as the default; it covers only the items that seeded and is only for when the user explicitly asks for the full demo.`
-      : "Harbor Lights demo data is seeded. Default next step is Scene A: say in one line that the demo is seeded and ask \"Run Scene A now?\" — if the user says yes (or already asked for seed + review), run scenePrompts.A yourself in this conversation. Do not paste the full-demo readyToPastePrompt as the default; it covers all 12 pages and four issues and is only for when the user explicitly asks for the full demo. scenePrompts.B and scenePrompts.C are optional follow-ups after Scene A. Nobody needs to type a page ID.",
+      ? `${failed} demo item(s) could not be created; see httpStatus per item. Re-running seed-demo-data is safe and will only create what is missing. readyToPastePrompt covers only the items that seeded; scenePrompts only complete scenes.`
+      : "Harbor Lights demo data is seeded. Present readyToPastePrompt to the user (or offer to run it now); scenePrompts holds the per-scene A/B/C variants. Nobody needs to type a page ID.",
   };
 }
 

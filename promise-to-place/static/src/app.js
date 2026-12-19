@@ -112,9 +112,6 @@ const STRINGS = {
     docClaims: (n) => `${n} ${n === 1 ? "claim" : "claims"}`,
     downgradeLabel: "Downgraded",
     downgradeUnknownGate: "Downgraded from a confirmed conflict: too many extracted items could not be classified from their quotes (unknown share above threshold), so this overlap is reported as unconfirmed.",
-    downgradeEntityNotInQuote: "Capped at needs-human judgement: the entity name does not appear in every evidence quote, so entity identity is not proven and no confirmed conflict or evidence gap is claimed.",
-    downgradeModality: "Capped at needs-human judgement: modality or counter-evidence markers condition the evidence, so no confirmed conflict or evidence gap is claimed.",
-    downgradeGenericEntity: "Capped at needs-human judgement: the entity is a generic noun, not a proved identity — a common word appearing in every quote does not prove the documents name the same place or service.",
     refresh: "Refresh",
     retry: "Retry",
     copyPrompt: "Copy prompt",
@@ -263,9 +260,6 @@ const STRINGS = {
     docClaims: (n) => `主張 ${n} 件`,
     downgradeLabel: "格下げ",
     downgradeUnknownGate: "確認済みの矛盾から格下げされています。引用から分類できない項目が多すぎる（分類不明の割合が閾値超過）ため、この重なりは未確認として報告されます。",
-    downgradeEntityNotInQuote: "人の判断が必要な項目として扱われています。対象名がすべての証拠引用に現れていないため、同一対象であることが証明されず、確認済みの矛盾や根拠の欠落とは主張されません。",
-    downgradeModality: "人の判断が必要な項目として扱われています。証拠に条件・例外を示す表現があるため、確認済みの矛盾や根拠の欠落とは主張されません。",
-    downgradeGenericEntity: "人の判断が必要な項目として扱われています。対象名が一般名詞であり、同一の場所・サービスを指すことが証明されていません。すべての引用に現れる一般的な語だけでは、文書同士が同じ対象を指すとは言えません。",
     refresh: "再読み込み",
     retry: "再試行",
     copyPrompt: "プロンプトをコピー",
@@ -1131,20 +1125,11 @@ function nextStepHtml(f) {
   else text = t("nextNeedsHuman", (f.missing || [])[0] || "");
   return `<p class="next-step"><span class="next-label">${esc(t("nextLabel"))}</span>${esc(text)}</p>`;
 }
-// Every downgrade reason the server can attach must be visible on
-// the board, not only the unknown-gate one: the entity-identity and
-// modality caps land on needs_human_judgement findings, which the
-// old unconfirmed_overlap-only gate silently hid (final-audit P1).
-const DOWNGRADE_TEXT_KEYS = {
-  unknown_share_above_threshold: "downgradeUnknownGate",
-  entity_not_in_quote: "downgradeEntityNotInQuote",
-  modality_or_counter_evidence: "downgradeModality",
-  generic_entity: "downgradeGenericEntity",
-};
 function downgradeHtml(f) {
-  if (!f.downgradeReason || f.type === "confirmed_conflict") return "";
-  const key = DOWNGRADE_TEXT_KEYS[f.downgradeReason];
-  const text = key ? t(key) : `${t("downgradeLabel")}: ${f.downgradeReason}`;
+  if (f.type !== "unconfirmed_overlap" || !f.downgradeReason) return "";
+  const text = f.downgradeReason === "unknown_share_above_threshold"
+    ? t("downgradeUnknownGate")
+    : `${t("downgradeLabel")}: ${f.downgradeReason}`;
   return `<p class="downgrade-note"><span class="next-label">${esc(t("downgradeLabel"))}</span>${esc(text)}</p>`;
 }
 function findingHtml(f) {
@@ -1497,6 +1482,6 @@ export {
   measureText, wrapSvgText, svgText,
   groupOf, groupCounts, dedupeEvidence, rankEvidence, isProhibiting,
   timelineHtml, dependencyFigureHtml, accessFigureHtml, figureHtml, figureMissingHtml,
-  evidenceHtml, findingHtml, downgradeHtml, verdictStrip, coverageBlock,
+  evidenceHtml, findingHtml, verdictStrip, coverageBlock,
   runHtml, emptyStateHtml, emptyMotifHtml, railHtml,
 };

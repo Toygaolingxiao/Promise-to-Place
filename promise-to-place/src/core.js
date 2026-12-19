@@ -310,141 +310,17 @@ function entityAliasKey(entity) {
 // alias, which callers cap at needs-human (Issue #21, functional P0-1).
 const GENERIC_ENTITIES = new Set([
   "entrance", "entrances", "door", "doors", "gate", "gates", "hall",
-  "halls", "room", "rooms", "route", "access", "venue", "space",
-  "service", "equipment", "kit", "key", "entrance key",
-  "step free access", "scheduled use", "booked space",
-  "contracted service", "call out service", "setup equipment",
-  "assumed arrangement", "documented arrangement", "moved programme",
-  "decision", "service hours", "access route",
-  // Audience / event / document / activity words (final-audit P0-2).
-  // These appear in almost every quote of a festival corpus, so a
-  // model that labels three different halls "public" / "festival" /
-  // "programme" / "sound check" would otherwise exact-join them into
-  // a confirmed conflict: appearing in every quote is not identity.
-  "public", "audience", "visitor", "visitors", "guest", "guests",
-  "staff", "volunteer", "volunteers", "attendee", "attendees",
-  "crowd", "people", "festival", "programme", "program", "event",
-  "show", "performance", "concert", "schedule", "timetable", "plan",
-  "sound check", "check", "setup", "set up", "handover", "rehearsal",
-  "admission", "opening", "closing",
-  // Circulation and building parts: a category of place, not a name.
-  "lobby", "corridor", "building", "foyer", "staircase", "stairs",
-  "floor", "area", "zone", "site", "grounds", "car park", "parking",
-  "office", "kitchen", "toilet", "toilets", "stage", "park",
-  "garden", "courtyard", "plaza", "square", "street", "road",
-  "bridge", "platform", "gallery", "studio", "workshop", "classroom",
-  "main entrance", "front entrance", "back entrance",
-  "rear entrance", "side entrance", "public entrance",
-  "step free entrance", "accessible entrance", "main door",
-  "front door", "back door", "rear door", "side door",
-  "入口", "扉", "施設", "開場", "搬入", "利用時間", "玄関",
-  "正面入口", "裏口", "会場", "建物", "ロビー", "廊下", "観客",
-  "来場者", "プログラム", "フェスティバル", "サウンドチェック",
-  "ホール", "部屋", "出口",
+  "room", "route", "access", "venue", "space", "service", "equipment",
+  "kit", "key", "entrance key", "step free access", "scheduled use",
+  "booked space", "contracted service", "call out service",
+  "setup equipment", "assumed arrangement", "documented arrangement",
+  "moved programme", "decision", "service hours", "access route",
+  "入口", "扉", "施設", "開場", "搬入", "利用時間",
 ]);
-// Positional / property modifiers do not distinguish one access
-// point from another across documents: every building has a main
-// entrance and a front door. Directional modifiers do distinguish
-// (east entrance vs west entrance both occur in the corpus), and a
-// modifier in front of a bookable space is how the corpus names
-// that space (Main Hall, Community Room, Harbor Park), so stripping
-// applies only when the remaining head is an access/circulation
-// noun or another generic phrase.
-const WEAK_ENTITY_MODIFIERS = new Set([
-  "main", "front", "back", "rear", "side", "public", "step", "free",
-  "accessible", "general", "whole", "entire", "same", "other",
-  "scheduled", "booked", "contracted", "assumed", "documented",
-  "moved", "stepfree",
-]);
-const ACCESS_HEAD_NOUNS = new Set([
-  "entrance", "entrances", "door", "doors", "gate", "gates",
-  "route", "access", "lobby", "corridor", "foyer", "staircase",
-  "stairs",
-]);
-// A phrase whose head names an activity, an event, a document or an
-// audience is not a place/service identity, whatever modifier the
-// model put in front of it ("festival programme", "public
-// admission", "production staff", "rain plan").
-const NON_IDENTITY_HEAD_NOUNS = new Set([
-  "check", "programme", "program", "festival", "event", "show",
-  "performance", "concert", "rehearsal", "schedule", "timetable",
-  "admission", "plan", "decision", "arrangement", "hours",
-  "opening", "closing", "setup", "handover", "delivery",
-  "deliveries", "public", "audience", "visitors", "staff",
-  "volunteers", "attendees",
-]);
-// Single-token Latin entity with no proper-name form in the quotes:
-// "lobby" / "building" / any other common noun the finite list above
-// has not thought of. A capitalised occurrence that is not
-// sentence-initial is proper-name evidence ("the Harbor opens");
-// sentence-initial capitalisation and the model's own label casing
-// prove nothing. CJK names carry no case signal and are judged by
-// the list above only (東入口 stays an identity, 入口 does not).
-function singleTokenLacksProperNameForm(entity, quotes) {
-  const key = entityAliasKey(entity);
-  if (!key || key.includes(" ")) return false;
-  if (/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(key)) return false;
-  let seen = false;
-  for (const quote of quotes || []) {
-    const text = String(quote || "");
-    const tokenPattern = /[\p{L}\p{N}]+/gu;
-    let match;
-    while ((match = tokenPattern.exec(text)) !== null) {
-      if (match[0].toLowerCase() !== key) continue;
-      seen = true;
-      const before = text.slice(0, match.index).trimEnd();
-      const sentenceInitial = before === "" || /[.!?。！？:：;；\n]$/.test(before);
-      const properForm = /^[A-Z][a-z]/.test(match[0]) || /[a-z][A-Z]/.test(match[0]);
-      if (properForm && !sentenceInitial) return false;
-    }
-  }
-  return seen;
-}
-// A distinguishing modifier + access head is a specific place, even
-// with weak qualifiers around it: "east entrance", "step-free east
-// entrance", "west door", "main entrance" name one access point when
-// the quote names it (entity-in-quote proof still applies separately).
-// Bare "entrance" / "door" and property-only forms ("step-free
-// entrance", "front door") stay generic.
-const DISTINGUISHING_ACCESS_MODIFIERS = new Set([
-  "east", "west", "north", "south", "main",
-]);
-function qualifiedAccessCore(alias) {
-  const tokens = String(alias || "").split(" ").filter(Boolean);
-  for (let i = 0; i + 1 < tokens.length; i++) {
-    if (DISTINGUISHING_ACCESS_MODIFIERS.has(tokens[i]) &&
-        ACCESS_HEAD_NOUNS.has(tokens[i + 1])) {
-      return `${tokens[i]} ${tokens[i + 1]}`;
-    }
-  }
-  return null;
-}
-function isQualifiedSpecificAccessEntity(alias) {
-  return qualifiedAccessCore(alias) !== null;
-}
-function isGenericEntity(entity, quotes) {
+function isGenericEntity(entity) {
   // Articles are not identity: "the entrance" is as generic as
   // "entrance" (Issue #21 comment 7810694107 bypass 2).
-  const alias = entityAliasKey(entity);
-  if (!alias) return false;
-  if (isQualifiedSpecificAccessEntity(alias)) return false;
-  if (GENERIC_ENTITIES.has(alias)) return true;
-  const tokens = alias.split(" ");
-  if (tokens.length > 1) {
-    if (NON_IDENTITY_HEAD_NOUNS.has(tokens[tokens.length - 1])) return true;
-    if (tokens.every((token) => GENERIC_ENTITIES.has(token))) return true;
-    let rest = [...tokens];
-    while (rest.length > 1 && WEAK_ENTITY_MODIFIERS.has(rest[0])) rest.shift();
-    // "main building" / "public park" strip to a generic noun, but
-    // "main hall" / "front room" do not: hall/room are the bookable
-    // spaces the corpus names with a modifier (Main Hall).
-    const bookableSpaceHead = ["hall", "halls", "room", "rooms"]
-      .includes(rest[rest.length - 1]);
-    if (rest.length < tokens.length && !bookableSpaceHead &&
-        (GENERIC_ENTITIES.has(rest.join(" ")) ||
-         ACCESS_HEAD_NOUNS.has(rest[rest.length - 1]))) return true;
-  }
-  return singleTokenLacksProperNameForm(entity, quotes);
+  return GENERIC_ENTITIES.has(entityAliasKey(entity));
 }
 function entityMatch(left, right) {
   const leftKey = normalizeEntity(left);
@@ -453,17 +329,6 @@ function entityMatch(left, right) {
   if (leftKey === rightKey) return isGenericEntity(leftKey) ? "alias" : "exact";
   const leftAlias = entityAliasKey(left);
   const rightAlias = entityAliasKey(right);
-  const leftCore = qualifiedAccessCore(leftAlias);
-  if (leftCore && leftCore === qualifiedAccessCore(rightAlias)) {
-    // Exact only when the extra tokens are weak qualifiers
-    // ("step-free east entrance" = "east entrance"); an article
-    // difference or a suffix ("... step-free route") stays alias.
-    const coreTokens = new Set(leftCore.split(" "));
-    const extrasOk = [left, right].every((name) =>
-      normalizeEntity(name).split(" ").filter(Boolean)
-        .every((t) => coreTokens.has(t) || WEAK_ENTITY_MODIFIERS.has(t)));
-    if (extrasOk) return "exact";
-  }
   if (leftAlias && leftAlias === rightAlias) return "alias";
   const leftTokens = new Set(leftAlias.split(" ").filter(Boolean));
   const rightTokens = new Set(rightAlias.split(" ").filter(Boolean));
@@ -483,23 +348,6 @@ function combineEntityMatches(matches) {
 function capFindingForEntityMatch(finding, match, names) {
   if (match !== "alias") return finding;
   const aliases = [...new Set((names || []).filter(Boolean).map(String))];
-  // A generic entity alias-joins with itself ("public" = "public"):
-  // the names do not differ, the word simply is not an identity.
-  // Say so, and carry the machine-readable reason for the board.
-  if (isGenericEntity(finding.entity)) {
-    return {
-      ...finding,
-      type: "needs_human_judgement",
-      entityMatch: "alias",
-      entityAliases: aliases,
-      downgradeReason: "generic_entity",
-      detail:
-        `${finding.detail || ""} Capped at needs-human judgement: the entity ` +
-        `"${finding.entity}" is a generic noun, not a proved identity: a common ` +
-        "word appearing in every quote does not prove the documents name the " +
-        "same place or service, so no confirmed conflict or evidence gap is claimed.",
-    };
-  }
   const nameText = aliases.length >= 2
     ? ` Entity names differ (${aliases.map((name) => `\"${name}\"`).join(" vs ")});`
     : " Entity names differ;";
@@ -1636,8 +1484,6 @@ function claimNamesEntityInQuote(claim, findingEntity) {
     if (base && base !== normalizeEntity(name) && quoteContainsEntity(claim.quote, base)) return true;
     const alias = entityAliasKey(name);
     if (alias && alias !== normalizeEntity(name) && quoteContainsEntity(claim.quote, alias)) return true;
-    const core = qualifiedAccessCore(alias);
-    if (core && quoteContainsEntity(claim.quote, core)) return true;
     // A stuttered name ("Main Hall The Main Hall") is proved by its
     // canonical form appearing in the quote; every token of the label
     // must belong to that canonical name or be an article.
@@ -1650,59 +1496,18 @@ function claimNamesEntityInQuote(claim, findingEntity) {
     return false;
   });
 }
-// Access-shape identity proof (live v8.19, runs rmxtw1dk38a/rmxtw8bcx27):
-// the promise and only-access legs name the qualified entity
-// ("east entrance"), but the locking rule is routinely stated for
-// entrances generally ("entrance doors remain locked...") and the
-// delivery-elsewhere corroboration leg by construction names a
-// different place. Requiring every leg to name the entity therefore
-// caps the true conflict. Proof for this shape: at least one leg
-// names the qualified core, an only-access leg is in evidence, and
-// each unnamed leg is an access/delivery statement carrying the
-// head noun (or a delivery routing) with NO conflicting qualifier
-// ("west entrance" / "main entrance" never joins "east entrance").
-// Auxiliary pointers still prove nothing; a bare generic finding
-// entity never reaches here (generic cap runs first).
-function accessLegIdentityProven(finding, legs, leg) {
-  if (finding.kind !== "access_promise_conflict") return false;
-  const core = qualifiedAccessCore(entityAliasKey(finding.entity));
-  if (!core) return false;
-  if (!legs.some((l) => quoteContainsEntity(l.quote, core))) return false;
-  if (!legs.some((l) => claimSemantics(l).onlyAccess)) return false;
-  const head = core.split(" ")[1];
-  const qualifierPattern = /\b(east|west|north|south|main|front|back|rear|side)\s+(entrance|entrances|door|doors|gate|gates)\b/gi;
-  for (const text of [leg.quote, leg.entity]) {
-    for (const m of String(text || "").matchAll(qualifierPattern)) {
-      const named = `${m[1].toLowerCase()} ${m[2].toLowerCase().replace(/s$/, "")}`;
-      if (named !== core) return false;
-    }
-  }
-  const quoteKey = normalizeEntity(leg.quote);
-  const headInQuote = new RegExp(`\\b${head}s?\\b`).test(quoteKey);
-  if (leg.type === "access_rule" || leg.type === "public_promise" ||
-      claimSemantics(leg).onlyAccess) return headInQuote;
-  // Delivery-elsewhere corroboration: routed to another place, so it
-  // cannot name this entity; it only shows the exception is spent
-  // elsewhere. Conflicting qualifiers already returned false above.
-  if (/deliver/i.test(leg.quote) && !entityMatch(leg.entity, finding.entity)) return true;
-  return false;
-}
 function capUnprovenFindings(findings, usable) {
   const byId = new Map(usable.map((c) => [c.claimId, c]));
   return findings.map((finding) => {
     if (finding.type !== "confirmed_conflict" && finding.type !== "evidence_gap") return finding;
     const legs = (finding.evidence || []).map((id) => byId.get(id)).filter(Boolean);
     const reasons = [];
-    const genericEntity = isGenericEntity(
-      finding.entity, legs.map((leg) => leg.quote));
-    if (genericEntity) {
+    if (isGenericEntity(finding.entity)) {
       reasons.push(
-        `the entity "${finding.entity}" is a generic noun, not a proved identity: ` +
-        "a common word appearing in every quote does not prove the documents " +
-        "name the same place or service"
+        `the entity "${finding.entity}" is a generic noun, not a proved identity`
       );
     } else if (finding.type === "confirmed_conflict") {
-      const unproven = legs.filter((leg) => !claimNamesEntityInQuote(leg, finding.entity) && !accessLegIdentityProven(finding, legs, leg));
+      const unproven = legs.filter((leg) => !claimNamesEntityInQuote(leg, finding.entity));
       if (unproven.length) {
         reasons.push(
           `entity identity is not proven in the quote for ${unproven.map((leg) => `"${leg.entity}"`).join(", ")}: ` +
@@ -1745,11 +1550,9 @@ function capUnprovenFindings(findings, usable) {
     return {
       ...finding,
       type: "needs_human_judgement",
-      downgradeReason: genericEntity
-        ? "generic_entity"
-        : markers.length || counter.length
-          ? "modality_or_counter_evidence"
-          : "entity_not_in_quote",
+      downgradeReason: markers.length || counter.length
+        ? "modality_or_counter_evidence"
+        : "entity_not_in_quote",
       detail:
         `${finding.detail || ""} Capped at needs-human judgement: ${reasons.join("; ")}. ` +
         "No confirmed conflict or evidence gap is claimed on unproven entity identity or conditioned evidence.",
