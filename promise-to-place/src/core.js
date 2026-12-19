@@ -400,11 +400,34 @@ function singleTokenLacksProperNameForm(entity, quotes) {
   }
   return seen;
 }
+// A distinguishing modifier + access head is a specific place, even
+// with weak qualifiers around it: "east entrance", "step-free east
+// entrance", "west door", "main entrance" name one access point when
+// the quote names it (entity-in-quote proof still applies separately).
+// Bare "entrance" / "door" and property-only forms ("step-free
+// entrance", "front door") stay generic.
+const DISTINGUISHING_ACCESS_MODIFIERS = new Set([
+  "east", "west", "north", "south", "main",
+]);
+function qualifiedAccessCore(alias) {
+  const tokens = String(alias || "").split(" ").filter(Boolean);
+  for (let i = 0; i + 1 < tokens.length; i++) {
+    if (DISTINGUISHING_ACCESS_MODIFIERS.has(tokens[i]) &&
+        ACCESS_HEAD_NOUNS.has(tokens[i + 1])) {
+      return `${tokens[i]} ${tokens[i + 1]}`;
+    }
+  }
+  return null;
+}
+function isQualifiedSpecificAccessEntity(alias) {
+  return qualifiedAccessCore(alias) !== null;
+}
 function isGenericEntity(entity, quotes) {
   // Articles are not identity: "the entrance" is as generic as
   // "entrance" (Issue #21 comment 7810694107 bypass 2).
   const alias = entityAliasKey(entity);
   if (!alias) return false;
+  if (isQualifiedSpecificAccessEntity(alias)) return false;
   if (GENERIC_ENTITIES.has(alias)) return true;
   const tokens = alias.split(" ");
   if (tokens.length > 1) {
@@ -430,6 +453,17 @@ function entityMatch(left, right) {
   if (leftKey === rightKey) return isGenericEntity(leftKey) ? "alias" : "exact";
   const leftAlias = entityAliasKey(left);
   const rightAlias = entityAliasKey(right);
+  const leftCore = qualifiedAccessCore(leftAlias);
+  if (leftCore && leftCore === qualifiedAccessCore(rightAlias)) {
+    // Exact only when the extra tokens are weak qualifiers
+    // ("step-free east entrance" = "east entrance"); an article
+    // difference or a suffix ("... step-free route") stays alias.
+    const coreTokens = new Set(leftCore.split(" "));
+    const extrasOk = [left, right].every((name) =>
+      normalizeEntity(name).split(" ").filter(Boolean)
+        .every((t) => coreTokens.has(t) || WEAK_ENTITY_MODIFIERS.has(t)));
+    if (extrasOk) return "exact";
+  }
   if (leftAlias && leftAlias === rightAlias) return "alias";
   const leftTokens = new Set(leftAlias.split(" ").filter(Boolean));
   const rightTokens = new Set(rightAlias.split(" ").filter(Boolean));
@@ -1602,6 +1636,8 @@ function claimNamesEntityInQuote(claim, findingEntity) {
     if (base && base !== normalizeEntity(name) && quoteContainsEntity(claim.quote, base)) return true;
     const alias = entityAliasKey(name);
     if (alias && alias !== normalizeEntity(name) && quoteContainsEntity(claim.quote, alias)) return true;
+    const core = qualifiedAccessCore(alias);
+    if (core && quoteContainsEntity(claim.quote, core)) return true;
     // A stuttered name ("Main Hall The Main Hall") is proved by its
     // canonical form appearing in the quote; every token of the label
     // must belong to that canonical name or be an article.

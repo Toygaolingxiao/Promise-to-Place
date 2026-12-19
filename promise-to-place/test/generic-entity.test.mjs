@@ -59,8 +59,8 @@ test("probe: entity=festival / programme / sound check cap at needs-human", () =
   }
 });
 
-test("generic access/building nouns cap: main entrance, front door, lobby, corridor, building", () => {
-  for (const entity of ["main entrance", "front door", "lobby", "corridor", "building"]) {
+test("generic access/building nouns cap: entrance, door, front door, lobby, corridor, building", () => {
+  for (const entity of ["entrance", "door", "front door", "lobby", "corridor", "building"]) {
     assert.equal(core.isGenericEntity(entity), true, entity);
     assert.equal(core.entityMatch(entity, entity), "alias", entity);
     const findings = core.runChecks(audienceShape(
@@ -105,6 +105,7 @@ test("legitimate entities are not generic", () => {
   for (const entity of [
     "Main Hall", "Community Room", "Harbor Park", "east entrance",
     "backup projection kit", "east entrance key", "Night Hall",
+    "west entrance", "main entrance", "step-free east entrance",
     "Hall B", "東入口", "西入口", "メインホール",
   ]) {
     assert.equal(core.isGenericEntity(entity), false, entity);
@@ -178,4 +179,23 @@ test("scene C shape still confirms + gaps (C-F1 confirmed, C-F2 gap)", () => {
   assert.equal(
     findings.find((x) => x.kind === "access_operability_gap")?.type,
     "evidence_gap");
+});
+
+test("qualified specific access entities confirm; bare/generic still cap (v8.18 overreach)", () => {
+  for (const entity of ["east entrance", "west entrance", "main entrance", "step-free east entrance"]) {
+    const findings = core.runChecks([
+      mk("Q1", "public_promise", entity,
+        `The ${entity.replace("step-free ", "")} is open throughout the festival.`),
+      mk("Q2", "access_rule", entity,
+        `The ${entity.replace("step-free ", "")} remains locked except during scheduled deliveries.`),
+      mk("Q3", "availability", entity,
+        `The ${entity.replace("step-free ", "")} is the only step-free entrance.`),
+    ]);
+    assert.equal(
+      findings.find((x) => x.kind === "access_promise_conflict")?.type,
+      "confirmed_conflict", entity);
+  }
+  for (const entity of ["entrance", "door", "public", "festival", "programme", "step-free entrance"]) {
+    assert.equal(core.isGenericEntity(entity), true, entity);
+  }
 });
