@@ -8,7 +8,7 @@ not hold together. It is a constrained agent, not an autonomous one:
 a human scopes the review, approves every write, and confirms every
 closure. Every finding is backed by verbatim quotes from the source
 documents, and a review whose coverage is incomplete is labelled
-incomplete instead of answered confidently. (Code reverted to v8.17.0 on 2026-12-19; redeploy pending.)
+incomplete instead of answered confidently. (Code reverted to v8.17.0 on 2026-12-19; redeployed as v8.20.0.)
 
 The engine checks three shapes: **time overlap**, **dependency /
 service window**, and **access promise**. **English documents are
