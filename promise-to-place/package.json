@@ -1,7 +1,7 @@
 {
-  "name": "rovo-agent-rovo",
+  "name": "promise-to-place",
   "version": "1.2.3",
-  "description": "a sample forge app with rovo-agent module",
+  "description": "An evidence-driven consistency-review agent for event projects — Forge + Rovo, for Atlassian Codegeist 2026.",
   "main": "index.js",
   "private": true,
   "license": "MIT",

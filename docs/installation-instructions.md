@@ -21,7 +21,7 @@ chrome can switch to Japanese.
 
 ## 1. Install the app — in both products, start from Confluence
 
-Installation link: **[TO BE FILLED — submission site link]**
+Installation link: **[FILL: installation link]**
 
 Install the app into **both Jira and Confluence** on the same site.
 This is required, not optional: a Forge Rovo agent's actions only

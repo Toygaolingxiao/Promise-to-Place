@@ -1,15 +1,16 @@
 # Devpost submission pack — Promise to Place (prepared 2026-12-07)
 
 Everything below is ready to paste into the Devpost project page.
-Items marked [FILL] need an owner-side value or decision (listed in
-the checklist at the end). All performance numbers carry their
-denominators and come from records in this repository.
+The only remaining [FILL] placeholders are the installation link and
+the demo video URL (listed in the checklist at the end). All
+performance numbers carry their denominators and come from records
+in this repository.
 
 ---
 
 ## Project name
 
-Promise to Place [final name decision pending — working title]
+Promise to Place
 
 ## Elevator pitch (145 characters)
 
@@ -87,8 +88,8 @@ Install the app into both Jira and Confluence on the same site, create one Confl
 - **Category:** Apps for Business Teams
 - **Bonus prize:** Best Agents (the app is a Forge app with a `rovo:agent` module)
 - **Built with:** Atlassian Forge, Rovo, Jira, Confluence, JavaScript, Node.js
-- **Try it out links:** [FILL: prepared demo site URL] · [FILL: installation instructions link] · [FILL: repository link — only if the repo goes public]
-- **Demo video:** [FILL: public YouTube URL, ≤ 5 minutes]
+- **Try it out links:** [FILL: installation link] · [Installation & demo instructions](https://github.com/Toygaolingxiao/Promise-to-Place/blob/main/docs/installation-instructions.md) · [Repository](https://github.com/Toygaolingxiao/Promise-to-Place)
+- **Demo video:** [FILL: demo video URL — public, ≤ 5 minutes]
 
 ## Media gallery — shot list
 
@@ -164,8 +165,7 @@ F-1/F-2 confirmed, F-3 evidence gap, F-4 HL-101 key-holder needs-human
 
 ## Owner checklist before submitting
 
-- [ ] Final product name (working title kept if undecided).
-- [ ] Prepared demo site URL + installation link pasted into "Try it out".
+- [ ] Installation link pasted into "Try it out" (and into `docs/installation-instructions.md`).
 - [ ] Repository visibility decision (public link only if public).
 - [ ] Team member added on Devpost (delinjiang123).
 - [ ] Demo video uploaded, public, link pasted; playback re-verified.

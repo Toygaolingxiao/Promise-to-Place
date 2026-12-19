@@ -80,7 +80,7 @@ installed into.
 The demo project is a fully fictional music festival, **Harbor
 Lights** (12 Confluence pages, 4 Jira issues, all synthetic; no
 real company data anywhere). See
-[`installation-instructions.md`](installation-instructions.md) for
+[`docs/installation-instructions.md`](docs/installation-instructions.md) for
 the full judge steps. In short: install into both products, open
 Rovo **from Confluence**, ask the agent to seed the Harbor Lights
 demo data into your space and project — it returns a ready-to-run
@@ -124,7 +124,7 @@ Live expected results (verified on live v8.16.0, 2026-12-18 00:00–00:06 JST; r
 
 | Path | Contents |
 | --- | --- |
-| `app/` | The Forge app (Rovo agent, actions, checking engine, evidence board, seeder, monitor) |
+| `promise-to-place/` | The Forge app (Rovo agent, actions, checking engine, evidence board, seeder, monitor) |
 | `data/` | The synthetic Harbor Lights dataset (`data/harbor-lights-v1/`) |
 | `evals/` | Evaluation design: metrics, baselines, hidden answer set rules |
 | `docs/` | Product plan, acceptance records, design notes |
@@ -132,4 +132,4 @@ Live expected results (verified on live v8.16.0, 2026-12-18 00:00–00:06 JST; r
 ## Competition notes
 
 - All submission materials are in English.
-- License: to be decided before submission.
+- License: [MIT](LICENSE).
