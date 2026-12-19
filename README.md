@@ -10,7 +10,7 @@ Codegeist 2026** (category: Apps for Business Teams).
 Submission deadline: **December 22, 2026, 12:00 pm Pacific Time**
 (December 23, 05:00 JST).
 
-> **Status: live v8.17.0; PR #25 (generic-entity cap) merged 2026-12-19 (18e4fc44), deploy pending PC availability — live A/B/C re-verify owed on the new version before recording.** Scenarios A/B/C pass live (below);
+> **Status: live v8.18.0 (PR #25 generic-entity cap, merged 18e4fc44, deployed 2026-12-19) — live A/B/C re-verify on v8.18.0 owed before recording.** Scenarios A/B/C pass live (below);
 > demo-data seeding and the full write-closure loop (approval →
 > remediation issue → source edit → re-check → human-confirmed
 > close) are verified end to end. Test suites in this repository:

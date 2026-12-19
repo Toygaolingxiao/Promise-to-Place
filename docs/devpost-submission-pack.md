@@ -171,4 +171,4 @@ F-1/F-2 confirmed, F-3 evidence gap, F-4 HL-101 key-holder needs-human
 - [ ] Demo video uploaded, public, link pasted; playback re-verified.
 - [x] Scenario-B paragraph in the story aligned with the shipped demo scope (B/C shipped; NOTE removed 2026-12-15).
 - [ ] Media-gallery screenshots captured on the final deployed build (shot list above); no screenshot from an earlier build whose labels no longer match.
-- [ ] PR #25 merged after v8.17.0 (2026-12-19, 18e4fc44): redeploy and re-verify Scenarios A/B/C live before recording or submitting; the A/B/C runs recorded above were on v8.16.0 (2026-12-18).
+- [ ] PR #25 deployed as v8.18.0 (2026-12-19): re-verify Scenarios A/B/C live on v8.18.0 before recording or submitting; the A/B/C runs recorded above were on v8.16.0 (2026-12-18).
