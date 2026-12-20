@@ -10,12 +10,10 @@ Codegeist 2026** (category: Apps for Business Teams).
 Submission deadline: **December 22, 2026, 12:00 pm Pacific Time**
 (December 23, 05:00 JST).
 
-> **Status: code reverted to v8.17.0 (PR #25 generic-entity cap
-> reverted 2026-12-19, owner decision; redeployed as v8.20.0, code = v8.17.0).** Scenarios A/B/C pass live (below);
-> demo-data seeding and the full write-closure loop (approval →
-> remediation issue → source edit → re-check → human-confirmed
-> close) are verified end to end. Test suites: **node 120, board
-> 113, stub 34** (267 total).
+> **Status:** Scenarios A/B/C pass live (below); demo-data seeding
+> and the full write-closure loop (approval → remediation issue →
+> source edit → re-check → human-confirmed close) are verified end
+> to end. Test suites: **node 120, board 113**.
 
 ## What it does
 
