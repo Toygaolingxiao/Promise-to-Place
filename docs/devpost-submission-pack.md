@@ -1,8 +1,8 @@
 # Devpost submission pack — Promise to Place (prepared 2026-12-07)
 
 Everything below is ready to paste into the Devpost project page.
-The only remaining [FILL] placeholder is the installation link
-(listed in the checklist at the end). The demo video URL is filled in. All
+All placeholders are filled in: installation links and
+the demo video URL below match the live Devpost submission. All
 performance numbers carry their denominators and come from records
 in this repository.
 
@@ -88,7 +88,7 @@ Install the app into both Jira and Confluence on the same site, create one Confl
 - **Category:** Apps for Business Teams
 - **Bonus prize:** Best Agents (the app is a Forge app with a `rovo:agent` module)
 - **Built with:** Atlassian Forge, Rovo, Jira, Confluence, JavaScript, Node.js
-- **Try it out links:** [FILL: installation link] · [Installation & demo instructions](https://github.com/Toygaolingxiao/Promise-to-Place/blob/main/docs/installation-instructions.md) · [Repository](https://github.com/Toygaolingxiao/Promise-to-Place)
+- **Try it out links:** [Install on Confluence](https://developer.atlassian.com/console/install/ea4e90e4-c1c5-46f4-8465-810f4ce8389f?signature=AYABeC19QXsB4qdX6FXUmqAqQLcAAAADAAdhd3Mta21zAEthcm46YXdzOmttczp1cy13ZXN0LTI6NzA5NTg3ODM1MjQzOmtleS83MDVlZDY3MC1mNTdjLTQxYjUtOWY5Yi1lM2YyZGNjMTQ2ZTcAuAECAQB4CxqLTo9l4lqXuFjNim1xJM%2Bp%2F3TVP9xHS2BrU5DRRucBYVa1ryogM6dM2yq8BFnzfwAAAH4wfAYJKoZIhvcNAQcGoG8wbQIBADBoBgkqhkiG9w0BBwEwHgYJYIZIAWUDBAEuMBEEDKh3LHdd%2F02rDfd9vQIBEIA7pP0bw%2BGWk3Ut1yN0hBeBo7iwendyA9HyVovajKd63jT3jwTjRzAas9cVLAU5tpVfMtXyaCvMk%2FyaZBkAB2F3cy1rbXMAS2Fybjphd3M6a21zOmV1LXdlc3QtMTo3MDk1ODc4MzUyNDM6a2V5LzQ2MzBjZTZiLTAwYzMtNGRlMi04NzdiLTYyN2UyMDYwZTVjYwC4AQICAHi9bVMAkme4qVQX1fQHo6ePw3H40A7cGfz7yrmSfBWMXgG7ztgJHaw1ZCzzLZzE1jT6AAAAfjB8BgkqhkiG9w0BBwagbzBtAgEAMGgGCSqGSIb3DQEHATAeBglghkgBZQMEAS4wEQQM5S%2FnECwv0Plc8v5LAgEQgDtLR%2Fa5nyFn9AqTgho1PqTcQtHHnpV7c8EaTx5uWpsaKPLZEYKRnZrbtk2r64HE%2BaCdvuOise%2FozQ92LAAHYXdzLWttcwBLYXJuOmF3czprbXM6dXMtZWFzdC0xOjcwOTU4NzgzNTI0MzprZXkvNmMxMjBiYTAtNGNkNS00OTg1LWI4MmUtNDBhMDQ5NTJjYzU3ALgBAgIAeDYASx0XCjkny4iLV6vz%2BKtEGSGT6kdt0QRpkn6D%2FlVEAZUNZCgb65UuJspc87NEh4EAAAB%2BMHwGCSqGSIb3DQEHBqBvMG0CAQAwaAYJKoZIhvcNAQcBMB4GCWCGSAFlAwQBLjARBAzsHFeElcMVtthPqv4CARCAO4BSXVR7FWwPul2Z5smwMPBKgRR6cvULTj6Qi51Fkabi%2BrQb3AZYoeu9ydaYK9E864%2BZa32oKAplWv9rAgAAAAAMAAAQAAAAAAAAAAAAAAAAABJt%2BOd%2FdNHYtlwuljByf%2BP%2F%2F%2F%2F%2FAAAAAQAAAAAAAAAAAAAAAQAAADKfglOI7%2BZbThCx69tKKjY0hqsvi%2FX48fsxOTGRDWreCRAAggyRLOjQ6MeHAtCjRQgbUuYhDRfZolC6jOPZWO6Tboc%3D&product=confluence) · [Install on Jira](https://developer.atlassian.com/console/install/ea4e90e4-c1c5-46f4-8465-810f4ce8389f?signature=AYABeFn4mHABnIW%2B8Pj4GHoUWSIAAAADAAdhd3Mta21zAEthcm46YXdzOmttczp1cy13ZXN0LTI6NzA5NTg3ODM1MjQzOmtleS83MDVlZDY3MC1mNTdjLTQxYjUtOWY5Yi1lM2YyZGNjMTQ2ZTcAuAECAQB4CxqLTo9l4lqXuFjNim1xJM%2Bp%2F3TVP9xHS2BrU5DRRucBj7UhzwM4ZUS5bYhaCb0AcwAAAH4wfAYJKoZIhvcNAQcBMB4GCWCGSAFlAwQBLjARBAwfnsyiOvbiM5p%2BcwkCARCAO56WCsbBlRKvLWzxX4ZqgNJ4zctblYH2VOKQDBemzkIEDXUR%2FFNtbiR8pjJPFl%2FcUe4sBN4e0alJPtuZAgAAAAAMAAAQAAAAAAAAAAAAAAAAAD4JXIiqA%2BINdhqSlZK5XRX%2F%2F%2F%2F%2FAAAAAQAAAAAAAAAAAAAAAQAAADJZOl%2Bee2%2FGMeK3sLYNCWD7zVd4qKeZp3upjMtVL%2BBT5G4LJyLpjcbLFxgNF3Yzt89VHtK82ddy34c57E%2BVFh5Jaso%3D&product=jira) · [Installation & demo instructions](https://github.com/Toygaolingxiao/Promise-to-Place/blob/main/docs/installation-instructions.md) · [Repository](https://github.com/Toygaolingxiao/Promise-to-Place)
 - **Demo video:** https://www.youtube.com/watch?v=Ol2kGARtZko
 
 ## Media gallery — shot list
